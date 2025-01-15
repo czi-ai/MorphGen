@@ -1,5 +1,6 @@
-# Project Name
-Replace the above line with the name of this project, and replace this sentence with a description of this repository as well as its contents, ownership, and purpose.
+# Perturbation Disentanglement for Cellular Data
+
+Code for disentangling perturbation disentanglement towards controllable generation. A CZI AI Residency project, led by Berker Demirel in the Locatello Group at IST Austria in collaboration with scientists at CZI.
 
 ## Code of Conduct
 
