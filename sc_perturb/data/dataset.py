@@ -1,0 +1,140 @@
+from typing import Optional, Tuple
+
+import numpy as np
+import pandas as pd
+import torch
+from PIL import Image
+from torch.utils.data import Dataset
+from torchvision import transforms as T
+from torchvision.transforms import functional as TF
+
+
+class RandomExactRotation:
+    def __init__(self, angles, p=0.5):
+        self.angles = angles  # List of exact angles (e.g., [90, 180, 270])
+        self.p = p  # Probability of applying the rotation
+
+    def __call__(self, img):
+        if np.random.rand() < self.p:  # Apply with probability p
+            angle = int(np.random.choice(self.angles))
+            return TF.rotate(img, angle)
+        return img  # Return the original image if not applied
+
+
+class CustomTransform:
+    """Class for scaling, resizing, augmenting, and normalizing input images."""
+
+    def __init__(
+        self,
+        augment: Optional[bool] = False,
+        normalize: Optional[bool] = False,
+        img_size: Optional[Tuple[int, int]] = (512, 512),
+    ):
+        """Initialize the CustomTransform instance.
+
+        Args:
+            augment (bool, optional): Whether to apply augmentation (random flips, rotations). Defaults to False.
+            normalize (bool, optional): Whether to normalize the input image. Defaults to False.
+            img_size (Tuple[int, int], optional): Target image size. Defaults to (512, 512).
+        """
+        self.augment = augment
+        self.normalize = normalize
+        self.resize_shape = img_size
+
+    def self_standardize(self, X: torch.Tensor) -> torch.Tensor:
+        """Apply channel-wise self-standardization to the input image.
+
+        Args:
+            X (torch.Tensor): Input image tensor (C, H, W).
+
+        Returns:
+            torch.Tensor: Standardized image tensor.
+        """
+        # Compute mean and std for each channel
+        mean = X.mean(dim=(1, 2), keepdim=True)  # Compute mean per channel
+        std = X.std(dim=(1, 2), keepdim=True) + 1e-6  # Compute std per channel, add epsilon to avoid division by zero
+
+        # Standardize the image (subtract mean and divide by std for each channel)
+        X = (X - mean) / std
+        return X
+
+    def __call__(self, X: torch.Tensor) -> torch.Tensor:
+        """Apply the transformations to the input image.
+
+        Args:
+            X (torch.Tensor): Input image tensor (C, H, W).
+
+        Returns:
+            torch.Tensor: Transformed image tensor.
+        """
+        # Resize the input image to the target size
+        t = [T.Resize(self.resize_shape)]
+
+        # Perform augmentation steps
+        if self.augment:
+            t.append(T.RandomHorizontalFlip(p=0.5))  # Horizontal flip
+            t.append(T.RandomVerticalFlip(p=0.5))  # Vertical flip
+            t.append(RandomExactRotation(angles=[90, 180, 270], p=0.5))  # 90 degree rotations
+
+        # Compose the transformations
+        transform = T.Compose(t)
+
+        # Apply resizing and augmentations (if any)
+        X = transform(X)
+        X /= 255.0  # Normalize to [0, 1] range
+        # Perform self-standardization
+        if self.normalize:
+            X = self.self_standardize(X)
+
+        return X
+
+
+class CellDataset(Dataset):
+    def __init__(
+        self,
+        metadata: pd.DataFrame,
+        img_size: Optional[Tuple[int, int]] = (224, 224),
+        augment: Optional[bool] = False,
+        normalize: Optional[bool] = False,
+        use_numpy: Optional[bool] = True,
+        split: Optional[str] = "train",
+    ):
+        self.metadata = metadata
+        self.image_paths = metadata["image_paths"].values
+        self.sirna_ids = metadata["sirna_id"].values
+        self.use_numpy = use_numpy
+        self.img_size = img_size
+        self.augment = augment
+        self.normalize = normalize
+        if use_numpy:
+            self.numpy_paths = metadata["numpy_path"].values
+        # to tensor transform
+        # self.transform = trn.Compose([
+        #     trn.ToTensor(),
+        #     trn.Normalize(mean=[0.5], std=[0.5])
+        # ])
+        if split == "train":
+            self.transform = CustomTransform(augment=augment, normalize=normalize, img_size=self.img_size)
+        else:
+            self.transform = CustomTransform(augment=False, normalize=normalize, img_size=self.img_size)
+
+    def __len__(self) -> int:
+        return len(self.metadata)
+
+    def __getitem__(self, idx: int) -> tuple[torch.Tensor, int]:
+        # row = self.metadata.iloc[idx]
+        if self.use_numpy:
+            # Load from .npy file
+            sample = np.load(self.numpy_paths[idx], mmap_mode="r")
+            sample = np.copy(sample)
+        else:
+            # Load and stack from PNG files
+            images = []
+            for image_path in self.image_paths[idx]:
+                image = Image.open(image_path)
+                images.append(np.array(image))
+            sample = np.stack(images, axis=0)  # Shape (6, H, W)
+        # transform
+        sample = torch.from_numpy(sample).float()
+        sample = self.transform(sample)
+        return sample, self.sirna_ids[idx]

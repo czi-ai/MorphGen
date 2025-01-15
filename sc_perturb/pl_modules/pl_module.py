@@ -1,0 +1,187 @@
+import inspect
+import math
+from typing import Tuple
+
+import pytorch_lightning as pl
+import timm.models.vision_transformer as vit
+import torch
+import torch.nn as nn
+import torch.optim as optim
+from omegaconf import DictConfig
+from torchvision import models
+from torchvision.models import ResNet50_Weights
+from torchvision.transforms.v2 import CutMix
+from transformers import ViTMAEForPreTraining, ViTModel
+from sc_perturb.modules.autoencoder import Encoder
+from sc_perturb.modules.vit import vit_base_patch32_512
+from sc_perturb.modules.densenet import DenseNetBackbone
+
+
+class MoleculeClassifier(pl.LightningModule):
+    def __init__(self, args: DictConfig):
+        super(MoleculeClassifier, self).__init__()
+        self.save_hyperparameters()
+
+        self.initial_layer = nn.Conv2d(in_channels=6, out_channels=3, kernel_size=1, stride=1)  # reduce to 3 channels
+        if args.encoder_type == "vit":
+            self.encoder = ViTModel.from_pretrained("google/vit-base-patch16-224")
+            self.encoder.pooler = None  # not using the pooler layer
+        elif args.encoder_type == "channel_agnostic_vit":
+            self.initial_layer = nn.Identity()  # No initial layer for channel-agnostic ViT
+            self.encoder = vit_base_patch32_512()
+        elif args.encoder_type == "mae":
+            self.encoder = ViTMAEForPreTraining.from_pretrained("facebook/vit-mae-base")
+            self.encoder.train()
+            self.encoder.decoder = None  # Remove the decoder head
+        elif args.encoder_type == "resnet50":
+            self.encoder = models.resnet50(weights=ResNet50_Weights.IMAGENET1K_V1)
+            self.encoder.fc = nn.Identity()  # Remove final classification head
+        elif args.encoder_type == "densenet":
+            self.initial_layer = nn.Identity() # no initial layer needed for modified DenseNet
+            self.encoder = DenseNetBackbone(modify_first_layer=True)
+        elif args.encoder_type == "from_scratch":
+            self.encoder = Encoder(args.num_layers, args.start_channel, args.img_size)
+        else:
+            raise ValueError(f"Unsupported encoder type: {args.encoder_type}")
+
+        self.classifier = nn.Linear(self._get_encoder_output_dim(args.img_size), args.num_classes)
+        self.criterion = nn.CrossEntropyLoss()
+        self.cutmix_transform = CutMix(num_classes=args.num_classes, alpha=1.0)
+        self.lr = args.max_lr
+        self.min_lr = args.min_lr
+        self.max_steps = args.max_steps
+        self.current_step = 0
+        self.warmup_steps = args.warmup_steps
+        self.augment = args.augment
+        self = torch.compile(self, mode="default")
+
+    def on_train_start(self):
+        self.initial_layer.train(True)
+        self.encoder.train(True)
+        self.classifier.train(True)
+
+    def on_validation_start(self):
+        self.initial_layer.eval()
+        self.encoder.eval()
+        self.classifier.eval()
+
+    def on_test_start(self):
+        self.initial_layer.eval()
+        self.encoder.eval()
+        self.classifier.eval()
+
+    def log_metrics(self, prefix: str, loss: torch.Tensor, top1_acc: float, top5_acc: float):
+        """Log metrics for train, validation, and test steps."""
+        self.log(f"{prefix}_loss", loss, on_step=True, on_epoch=True, prog_bar=True, sync_dist=True)
+        self.log(f"{prefix}_acc_top1", top1_acc, on_step=True, on_epoch=True, prog_bar=True, sync_dist=True)
+        self.log(f"{prefix}_acc_top5", top5_acc, on_step=True, on_epoch=True, prog_bar=True, sync_dist=True)
+
+    def apply_augmentation(self, x: torch.Tensor, y: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor]:
+        """Apply augmentation like CutMix if conditions are met."""
+        if self.augment and torch.rand(1).item() < 0.5:
+            return self.cutmix_transform(x, y)
+        return x, y
+
+    def _process_features(self, x: torch.Tensor) -> torch.Tensor:
+        """Helper to process features based on the encoder type."""
+        if isinstance(self.encoder, ViTModel):
+            return self.encoder(x).last_hidden_state.mean(dim=1)
+        elif isinstance(self.encoder, vit.VisionTransformer):
+            return self.encoder(x)
+        elif isinstance(self.encoder, ViTMAEForPreTraining):
+            return self.encoder.vit(x).last_hidden_state.mean(dim=1)
+        elif isinstance(self.encoder, models.ResNet):
+            return self.encoder(x)
+        elif isinstance(self.encoder, DenseNetBackbone):
+            return self.encoder(x)
+        elif isinstance(self.encoder, Encoder):
+            return self.encoder(x).view(x.size(0), -1)
+        else:
+            raise ValueError("Unknown encoder type")
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        x = self.initial_layer(x)
+        features = self._process_features(x)
+        return self.classifier(features)
+
+    def training_step(self, batch: Tuple[torch.Tensor, torch.Tensor], batch_idx: int):
+        x, y = batch
+        x, y = self.apply_augmentation(x, y)
+        y_hat = self(x)
+        loss = self.criterion(y_hat, y)
+
+        top1_acc, top5_acc = self.compute_metrics(y_hat, y)
+        self.log_metrics("train", loss, top1_acc, top5_acc)
+        self.current_step += 1
+        return loss
+
+    def validation_step(self, batch: Tuple[torch.Tensor, torch.Tensor], batch_idx: int):
+        x, y = batch
+        y_hat = self(x)
+        loss = self.criterion(y_hat, y)
+
+        top1_acc, top5_acc = self.compute_metrics(y_hat, y)
+        self.log_metrics("val", loss, top1_acc, top5_acc)
+        return loss
+
+    def test_step(self, batch: Tuple[torch.Tensor, torch.Tensor], batch_idx: int):
+        x, y = batch
+        y_hat = self(x)
+        loss = self.criterion(y_hat, y)
+
+        top1_acc, top5_acc = self.compute_metrics(y_hat, y)
+        self.log_metrics("test", loss, top1_acc, top5_acc)
+        return loss
+
+    def configure_optimizers(self) -> optim.Optimizer:
+        fused_avail = "fused" in inspect.signature(torch.optim.AdamW).parameters
+        self.optimizer = optim.AdamW(
+            self.parameters(),
+            lr=self.lr,
+            betas=(self.hparams.args.betas[0], self.hparams.args.betas[1]),
+            eps=self.hparams.args.eps,
+            weight_decay=self.hparams.args.weight_decay,
+            fused=fused_avail,
+        )
+        return [self.optimizer]
+
+    def _get_lr(self, step: int) -> float:
+        if step < self.warmup_steps:
+            return self.lr * (step + 1) / self.warmup_steps
+        if step > self.max_steps:
+            return self.min_lr
+        decay_ratio = (step - self.warmup_steps) / (self.max_steps - self.warmup_steps)
+        coeff = 0.5 * (1 + math.cos(math.pi * decay_ratio))
+        new_lr = self.min_lr + coeff * (self.lr - self.min_lr)
+        return new_lr
+
+    def on_before_optimizer_step(self, optimizer: torch.optim.Optimizer):
+        # for name, param in self.named_parameters():
+        #     if param.requires_grad and param.grad is None:
+        #         print(f"Parameter {name} is trainable but not used in the computation graph.")
+        # breakpoint()
+        grad_norm = torch.nn.utils.clip_grad_norm_(self.parameters(), max_norm=1.0)
+        self.log("grad_norm", grad_norm, on_step=True, on_epoch=False, prog_bar=True, sync_dist=True)
+        # Set the learning rate explicitly
+        lr = self._get_lr(self.current_step)
+        for param_group in optimizer.param_groups:
+            param_group["lr"] = lr
+        # Log the learning rate
+        self.log("lr", lr, on_step=True, on_epoch=False, prog_bar=True, sync_dist=True)
+
+    def _get_encoder_output_dim(self, img_size: Tuple[int, int]) -> int:
+        """Compute the feature dimension of the encoder dynamically."""
+        dummy_img = torch.ones(1, *img_size)  # Batch size = 1
+        dummy_img = self.initial_layer(dummy_img)
+        with torch.no_grad():
+            features = self._process_features(dummy_img)
+        return features.shape[1]
+
+    def compute_metrics(self, y_hat: torch.Tensor, y: torch.Tensor) -> Tuple[float, float]:
+        # calculate metrics checking if cutmix applied
+        if y.ndimension() == 2:
+            y = y.argmax(dim=1)
+
+        top1_acc = (y_hat.argmax(dim=1) == y).float().mean()
+        top5_acc = (y_hat.topk(5, dim=1).indices == y.unsqueeze(1)).any(dim=1).float().mean()
+        return top1_acc, top5_acc
