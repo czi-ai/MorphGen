@@ -1,6 +1,6 @@
 # Perturbation Disentanglement for Cellular Data
 
-Code for disentangling perturbation disentanglement towards controllable generation. A CZI AI Residency project, led by Berker Demirel in the Locatello Group at IST Austria in collaboration with scientists at CZI.
+Code for disentangling perturbations towards controllable generation. A CZI AI Residency project, led by Berker Demirel in the Locatello Group at IST Austria in collaboration with scientists at CZI.
 
 ## Code of Conduct
 
