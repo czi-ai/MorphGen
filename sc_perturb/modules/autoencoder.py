@@ -5,7 +5,14 @@ import torch.nn as nn
 
 
 class ResidualBlock(nn.Module):
-    def __init__(self, in_channels: int, out_channels: int, kernel_size: int, stride: int, padding: int):
+    def __init__(
+        self,
+        in_channels: int,
+        out_channels: int,
+        kernel_size: int,
+        stride: int,
+        padding: int,
+    ):
         super(ResidualBlock, self).__init__()
         self.conv = nn.Conv2d(in_channels, out_channels, kernel_size, stride, padding)
         self.relu = nn.ReLU()
@@ -15,7 +22,14 @@ class ResidualBlock(nn.Module):
 
 
 class ConvEncoderLayer(nn.Module):
-    def __init__(self, in_channels: int, out_channels: int, kernel_size: int, stride: int, padding: int):
+    def __init__(
+        self,
+        in_channels: int,
+        out_channels: int,
+        kernel_size: int,
+        stride: int,
+        padding: int,
+    ):
         super(ConvEncoderLayer, self).__init__()
         self.conv = nn.Conv2d(in_channels, out_channels, kernel_size, stride, padding)
         self.residual = ResidualBlock(out_channels, out_channels, 3, 1, 1)
@@ -49,9 +63,18 @@ class Encoder(nn.Module):
 
 
 class ResidualBlockTranspose(nn.Module):
-    def __init__(self, in_channels: int, out_channels: int, kernel_size: int, stride: int, padding: int):
+    def __init__(
+        self,
+        in_channels: int,
+        out_channels: int,
+        kernel_size: int,
+        stride: int,
+        padding: int,
+    ):
         super(ResidualBlockTranspose, self).__init__()
-        self.convT = nn.ConvTranspose2d(in_channels, out_channels, kernel_size, stride, padding)
+        self.convT = nn.ConvTranspose2d(
+            in_channels, out_channels, kernel_size, stride, padding
+        )
         self.relu = nn.ReLU()
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
@@ -59,9 +82,18 @@ class ResidualBlockTranspose(nn.Module):
 
 
 class ConvDecoderLayer(nn.Module):
-    def __init__(self, in_channels: int, out_channels: int, kernel_size: int, stride: int, padding: int):
+    def __init__(
+        self,
+        in_channels: int,
+        out_channels: int,
+        kernel_size: int,
+        stride: int,
+        padding: int,
+    ):
         super(ConvDecoderLayer, self).__init__()
-        self.convT = nn.ConvTranspose2d(in_channels, out_channels, kernel_size, stride, padding)
+        self.convT = nn.ConvTranspose2d(
+            in_channels, out_channels, kernel_size, stride, padding
+        )
         self.residual = ResidualBlockTranspose(out_channels, out_channels, 3, 1, 1)
         self.relu = nn.ReLU()
         self.bn = nn.BatchNorm2d(out_channels)
@@ -78,7 +110,9 @@ class Decoder(nn.Module):
             *(
                 ConvDecoderLayer(
                     in_channels=num_channels[-i - 1],
-                    out_channels=num_channels[-i - 2] if i < num_layers - 1 else img_size[0],
+                    out_channels=num_channels[-i - 2]
+                    if i < num_layers - 1
+                    else img_size[0],
                     kernel_size=4,
                     stride=2,
                     padding=1,

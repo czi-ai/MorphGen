@@ -6,15 +6,14 @@ import pytorch_lightning as pl
 import torch
 import torch.nn as nn
 import torch.optim as optim
+from data.datamodule import CellDataModule
 from omegaconf import DictConfig
+from pl_modules.pl_module import MoleculeClassifier
 from pytorch_lightning import seed_everything
 from pytorch_lightning.callbacks import LearningRateMonitor, ModelCheckpoint
 from pytorch_lightning.loggers import WandbLogger
 from sklearn.model_selection import train_test_split
 from torch.utils.data import DataLoader
-
-from data.datamodule import CellDataModule
-from pl_modules.pl_module import MoleculeClassifier
 
 
 def process_embeddings(args):
@@ -24,8 +23,12 @@ def process_embeddings(args):
     embeds = pd.read_csv(image_embed_file)
     data_module = CellDataModule(args)
 
-    embeds = embeds.merge(data_module.metadata[["site_id", "sirna_id"]], on="site_id", how="left")
-    embeds = embeds.merge(data_module.metadata[["site_id", "cell_type"]], on="site_id", how="left")
+    embeds = embeds.merge(
+        data_module.metadata[["site_id", "sirna_id"]], on="site_id", how="left"
+    )
+    embeds = embeds.merge(
+        data_module.metadata[["site_id", "cell_type"]], on="site_id", how="left"
+    )
 
     feature_columns = [col for col in embeds.columns if col.startswith("feature_")]
     features = embeds[feature_columns].values
@@ -66,7 +69,9 @@ def process_embeddings(args):
     test_loader = DataLoader(test_dataset, batch_size=batch_size, shuffle=False)
 
     # Define the model
-    model = nn.Sequential(nn.Linear(X_train.shape[1], 512), nn.ReLU(), nn.Linear(512, num_classes))
+    model = nn.Sequential(
+        nn.Linear(X_train.shape[1], 512), nn.ReLU(), nn.Linear(512, num_classes)
+    )
     # model = nn.Linear(X_train.shape[1], num_classes)
     model = model.to("cuda")
 
@@ -132,7 +137,9 @@ def main(config: DictConfig):
     args.model.num_classes = num_classes
 
     # grad_accum_steps = args.effective_batch_size // (args.batch_size * 1) # single gpu
-    grad_accum_steps = args.effective_batch_size // (args.batch_size * torch.cuda.device_count())  # ddp
+    grad_accum_steps = args.effective_batch_size // (
+        args.batch_size * torch.cuda.device_count()
+    )  # ddp
     print("Gradient accumulation steps:", grad_accum_steps)
 
     total_steps = args.model.num_epochs * len(train_loader) // (grad_accum_steps * 2)

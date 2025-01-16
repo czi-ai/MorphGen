@@ -30,10 +30,14 @@ class DenseNetBackbone(nn.Module):
         if modify_first_layer:
             # Modify the first layer of the backbone
             self.initial_layer = nn.Identity()  # no need for initial layer
-            self.backbone.features.conv0 = nn.Conv2d(6, 96, kernel_size=7, stride=2, padding=3, bias=False)
+            self.backbone.features.conv0 = nn.Conv2d(
+                6, 96, kernel_size=7, stride=2, padding=3, bias=False
+            )
         else:
             # Initial 1x1 convolution to reduce 6 channels to 3 channels
-            self.initial_layer = nn.Conv2d(in_channels=6, out_channels=3, kernel_size=1, stride=1)
+            self.initial_layer = nn.Conv2d(
+                in_channels=6, out_channels=3, kernel_size=1, stride=1
+            )
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         x = self.initial_layer(x)
@@ -42,7 +46,9 @@ class DenseNetBackbone(nn.Module):
 
 
 class DenseNetwithClassifier(nn.Module):
-    def __init__(self, num_classes_perturbation: int, modify_first_layer: Optional[bool] = False):
+    def __init__(
+        self, num_classes_perturbation: int, modify_first_layer: Optional[bool] = False
+    ):
         super(DenseNetwithClassifier, self).__init__()
 
         # Load DenseNet161 backbone with pretrained weights
@@ -54,10 +60,14 @@ class DenseNetwithClassifier(nn.Module):
         if modify_first_layer:
             # Modify the first layer of the backbone
             self.initial_layer = nn.Identity()  # no need for initial layer
-            self.backbone.features.conv0 = nn.Conv2d(6, 96, kernel_size=7, stride=2, padding=3, bias=False)
+            self.backbone.features.conv0 = nn.Conv2d(
+                6, 96, kernel_size=7, stride=2, padding=3, bias=False
+            )
         else:
             # Initial 1x1 convolution to reduce 6 channels to 3 channels
-            self.initial_layer = nn.Conv2d(in_channels=6, out_channels=3, kernel_size=1, stride=1)
+            self.initial_layer = nn.Conv2d(
+                in_channels=6, out_channels=3, kernel_size=1, stride=1
+            )
 
         # Fully connected layers after GAP for feature embedding
         self.fc1 = nn.Sequential(
@@ -73,7 +83,6 @@ class DenseNetwithClassifier(nn.Module):
 
         # Classifier for perturbation classification (1139 classes)
         self.perturbation_classifier = nn.Linear(1024, num_classes_perturbation)
-
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         # Preprocess input with the initial layer

@@ -4,12 +4,11 @@ from typing import Optional, Tuple
 import numpy as np
 import pandas as pd
 import torch
+from data.dataset import CellDataset
 from omegaconf import DictConfig
 from PIL import Image
 from sklearn.model_selection import train_test_split
 from torch.utils.data import DataLoader
-
-from data.dataset import CellDataset
 
 
 class CellDataModule:
@@ -29,7 +28,9 @@ class CellDataModule:
         self.metadata = pd.read_csv(self.metadata_file)
 
         # Check for existing extended metadata
-        self.extended_metadata_file = os.path.join(self.data_dir, "metadata_extended.csv")
+        self.extended_metadata_file = os.path.join(
+            self.data_dir, "metadata_extended.csv"
+        )
         if os.path.exists(self.extended_metadata_file):
             self.metadata = pd.read_csv(self.extended_metadata_file)
         else:
@@ -37,7 +38,9 @@ class CellDataModule:
 
         self.setup(args.holdout_ratio, args.seed)
 
-    def setup(self, val_size: Optional[float] = 0.2, random_state: Optional[int] = 1337):
+    def setup(
+        self, val_size: Optional[float] = 0.2, random_state: Optional[int] = 1337
+    ):
         """Prepares the dataset by organizing metadata, mapping image file paths, and reserving train/val indexing."""
         # Reserve train/validation split
         train_metadata = self.metadata[self.metadata["dataset"] == "train"]
@@ -45,7 +48,12 @@ class CellDataModule:
             self.metadata["train_index"] = self.metadata["dataset"] == "train"
             self.metadata["val_index"] = False
         else:
-            train_index, val_index = train_test_split(train_metadata.index, test_size=val_size, random_state=random_state, stratify=train_metadata["sirna_id"])
+            train_index, val_index = train_test_split(
+                train_metadata.index,
+                test_size=val_size,
+                random_state=random_state,
+                stratify=train_metadata["sirna_id"],
+            )
             self.metadata["train_index"] = self.metadata.index.isin(train_index)
             self.metadata["val_index"] = self.metadata.index.isin(val_index)
 
@@ -55,15 +63,24 @@ class CellDataModule:
 
         # Add column for full image paths in metadata
         def construct_image_paths(row: pd.Series) -> list[str]:
-            cell_type_batch = row["experiment"]  # Assuming "experiment" includes cell type and batch info
+            cell_type_batch = row[
+                "experiment"
+            ]  # Assuming "experiment" includes cell type and batch info
             plate = f"Plate{row['plate']}"
             file_paths = [
-                os.path.join(self.img_path, cell_type_batch, plate, f"{row['well']}_s{row['site']}_w{well_num}.png")
+                os.path.join(
+                    self.img_path,
+                    cell_type_batch,
+                    plate,
+                    f"{row['well']}_s{row['site']}_w{well_num}.png",
+                )
                 for well_num in range(1, 7)
             ]
             return file_paths
 
-        self.metadata["image_paths"] = self.metadata.apply(construct_image_paths, axis=1)
+        self.metadata["image_paths"] = self.metadata.apply(
+            construct_image_paths, axis=1
+        )
 
         # Ensure all image paths exist
         all_paths = [path for paths in self.metadata["image_paths"] for path in paths]
@@ -107,7 +124,9 @@ class CellDataModule:
             sample_dir = os.path.join(self.numpy_img_path, cell_type_batch, plate)
             os.makedirs(sample_dir, exist_ok=True)
 
-            numpy_file_path = os.path.join(sample_dir, f"{row['well']}_s{row['site']}.npy")
+            numpy_file_path = os.path.join(
+                sample_dir, f"{row['well']}_s{row['site']}.npy"
+            )
 
             if os.path.exists(numpy_file_path):
                 numpy_paths.append(numpy_file_path)

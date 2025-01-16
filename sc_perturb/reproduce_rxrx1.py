@@ -1,15 +1,14 @@
 from dataclasses import dataclass, field
 from typing import Tuple
 
+import numpy as np
 import torch
+from data.datamodule import CellDataModule
+from modules.densenet import DenseNetwithClassifier
 from pytorch_lightning import seed_everything
 from torch import nn
 from torch.optim.lr_scheduler import CosineAnnealingLR, LambdaLR
-
-from data.datamodule import CellDataModule
-from modules.densenet import DenseNetwithClassifier
 from torchvision.transforms.v2 import CutMix
-import numpy as np
 
 
 @dataclass
@@ -46,7 +45,9 @@ class RxRx1Hyperparams:
     seed: int = 1337
 
     # Scheduler parameters
-    t_max: int = field(init=False)  # Automatically set based on num_epochs and warmup_epochs
+    t_max: int = field(
+        init=False
+    )  # Automatically set based on num_epochs and warmup_epochs
 
     def __post_init__(self):
         # Set T_max for CosineAnnealingLR
@@ -68,6 +69,7 @@ def learning_rate_test(warmup_scheduler, cosine_scheduler, optimizer, num_epochs
     lr_arr.append(optimizer.param_groups[0]["lr"])
     # plot
     import matplotlib.pyplot as plt
+
     plt.plot(lr_arr)
     plt.savefig("lr.png")
     return lr_arr
@@ -127,7 +129,7 @@ def overfit_test(hparams, model, criterion, device):
             f"Epoch {e+1}/{num_epochs}, Loss: {total_loss/total_size:.4f}, "
             f"Accuracy: {total_correct/total_size:.4f}"
         )
-    
+
 
 def data_normalization_test(train_loader):
     for i, (X_batch, y_batch) in enumerate(train_loader):
@@ -136,7 +138,6 @@ def data_normalization_test(train_loader):
         print(X_batch.mean(dim=(0, 2, 3)), X_batch.std(dim=(0, 2, 3)))
         if i == 10:
             break
-    
 
 
 def dataset_check(loader):
@@ -160,7 +161,8 @@ def main():
     seed_everything(hparams.seed)
     # Define the model with the number of classes for each task
     model = DenseNetwithClassifier(
-        num_classes_perturbation=hparams.num_classes, modify_first_layer=hparams.modify_first_layer
+        num_classes_perturbation=hparams.num_classes,
+        modify_first_layer=hparams.modify_first_layer,
     )
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     model = model.to(device)
@@ -173,7 +175,10 @@ def main():
     # Define loss and optimizer
     criterion = nn.CrossEntropyLoss()
     optimizer = torch.optim.SGD(
-        model.parameters(), lr=hparams.lr, momentum=hparams.momentum, weight_decay=hparams.weight_decay
+        model.parameters(),
+        lr=hparams.lr,
+        momentum=hparams.momentum,
+        weight_decay=hparams.weight_decay,
     )
 
     # Learning rate scheduler with warm-up
@@ -184,7 +189,9 @@ def main():
         return 1.0  # Constant factor during cosine annealing
 
     warmup = LambdaLR(optimizer, lr_lambda=warmup_scheduler)
-    scheduler = CosineAnnealingLR(optimizer, T_max=hparams.t_max)  # 100 epochs total, subtract warmup period
+    scheduler = CosineAnnealingLR(
+        optimizer, T_max=hparams.t_max
+    )  # 100 epochs total, subtract warmup period
     cutmix_transform = CutMix(num_classes=hparams.num_classes, alpha=1.0)
 
     # dataset_check(test_loader)
@@ -193,10 +200,11 @@ def main():
     # overfit_test(hparams, model, criterion, device)
     # exit()
 
-
     # Training loop
     num_epochs = hparams.num_epochs
-    grad_accumulation_steps = hparams.grad_accumulation_steps  # Effective batch size divided by batch size
+    grad_accumulation_steps = (
+        hparams.grad_accumulation_steps
+    )  # Effective batch size divided by batch size
 
     train_loss_arr = []
     train_acc_arr = []
@@ -215,7 +223,7 @@ def main():
             X_batch, y_batch = X_batch.to(device), y_batch.to(device)
             if np.random.rand() < 0.2:
                 X_batch, y_batch = cutmix_transform(X_batch, y_batch)
- 
+
             perturbation_output = model(X_batch)
 
             # Compute loss (using perturbation output for classification)
@@ -231,9 +239,15 @@ def main():
             total_loss += loss.item() * grad_accumulation_steps
             total_size += y_batch.size(0)
             if y_batch.ndimension() == 2:
-                total_correct += (perturbation_output.argmax(dim=1) == y_batch.argmax(dim=1)).sum().item()
+                total_correct += (
+                    (perturbation_output.argmax(dim=1) == y_batch.argmax(dim=1))
+                    .sum()
+                    .item()
+                )
             else:
-                total_correct += (perturbation_output.argmax(dim=1) == y_batch).sum().item()
+                total_correct += (
+                    (perturbation_output.argmax(dim=1) == y_batch).sum().item()
+                )
             if i % 100 == 0:
                 print(
                     f"Batch {i+1}/{len(train_loader)}, Loss: {(loss.item() * grad_accumulation_steps):.4f}, Accuracy: {total_correct/total_size:.4f}"
@@ -248,8 +262,8 @@ def main():
             f"Epoch {e+1}/{num_epochs}, Loss: {total_loss/len(train_loader):.4f}, "
             f"Accuracy: {total_correct/total_size:.4f}"
         )
-        train_loss_arr.append(total_loss/len(train_loader))
-        train_acc_arr.append(total_correct/total_size)
+        train_loss_arr.append(total_loss / len(train_loader))
+        train_acc_arr.append(total_correct / total_size)
         # Validation/Test
         model.eval()
         correct = 0
@@ -269,10 +283,11 @@ def main():
             f"Epoch {e+1}/{num_epochs}, Loss (Test): {total_loss/len(test_loader):.4f}, "
             f"Accuracy (Test): {accuracy:.4f}"
         )
-        test_loss_arr.append(total_loss/len(test_loader))
+        test_loss_arr.append(total_loss / len(test_loader))
         test_acc_arr.append(accuracy)
-        # plot 
+        # plot
         import matplotlib.pyplot as plt
+
         plt.figure()
         plt.plot(train_loss_arr, label="train loss")
         plt.plot(test_loss_arr, label="test loss")
@@ -283,6 +298,7 @@ def main():
         plt.plot(test_acc_arr, label="test acc")
         plt.legend()
         plt.savefig(f"./plots/epoch_{e}_acc.png")
+
 
 if __name__ == "__main__":
     main()

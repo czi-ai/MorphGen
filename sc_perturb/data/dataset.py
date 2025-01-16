@@ -52,7 +52,9 @@ class CustomTransform:
         """
         # Compute mean and std for each channel
         mean = X.mean(dim=(1, 2), keepdim=True)  # Compute mean per channel
-        std = X.std(dim=(1, 2), keepdim=True) + 1e-6  # Compute std per channel, add epsilon to avoid division by zero
+        std = (
+            X.std(dim=(1, 2), keepdim=True) + 1e-6
+        )  # Compute std per channel, add epsilon to avoid division by zero
 
         # Standardize the image (subtract mean and divide by std for each channel)
         X = (X - mean) / std
@@ -75,7 +77,9 @@ class CustomTransform:
         if self.augment:
             t.append(T.RandomHorizontalFlip(p=0.2))  # Horizontal flip
             t.append(T.RandomVerticalFlip(p=0.2))  # Vertical flip
-            t.append(RandomExactRotation(angles=[90, 180, 270], p=0.2))  # 90 degree rotations
+            t.append(
+                RandomExactRotation(angles=[90, 180, 270], p=0.2)
+            )  # 90 degree rotations
 
         # Compose the transformations
         transform = T.Compose(t)
@@ -115,9 +119,13 @@ class CellDataset(Dataset):
         #     trn.Normalize(mean=[0.5], std=[0.5])
         # ])
         if split == "train":
-            self.transform = CustomTransform(augment=augment, normalize=normalize, img_size=self.img_size)
+            self.transform = CustomTransform(
+                augment=augment, normalize=normalize, img_size=self.img_size
+            )
         else:
-            self.transform = CustomTransform(augment=False, normalize=normalize, img_size=self.img_size)
+            self.transform = CustomTransform(
+                augment=False, normalize=normalize, img_size=self.img_size
+            )
 
     def __len__(self) -> int:
         return len(self.metadata)

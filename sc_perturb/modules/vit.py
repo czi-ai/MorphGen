@@ -95,7 +95,7 @@ class ChannelAgnosticPatchEmbed(vit.PatchEmbed):  # type: ignore[misc]
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         in_chans = x.shape[1]
         x = torch.stack(
-            [self.proj(x[:, i : i + 1]) for i in range(in_chans)], dim=2
+            [self.proj(x[:, i:i+1]) for i in range(in_chans)], dim=2
         )  # single project for all chans
         x = x.flatten(2).transpose(1, 2)  # BCMHW -> BNC
         return x
@@ -308,7 +308,3 @@ def vit_large_patch16_256(**kwargs):
     for k, v in kwargs.items():
         default_kwargs[k] = v
     return vit.vit_large_patch16_384(**default_kwargs)
-
-
-if __name__ == "__main__":
-    breakpoint()

@@ -7,14 +7,14 @@ import timm.models.vision_transformer as vit
 import torch
 import torch.nn as nn
 import torch.optim as optim
+from modules.autoencoder import Encoder
+from modules.densenet import DenseNetBackbone
+from modules.vit import vit_base_patch32_512
 from omegaconf import DictConfig
 from torchvision import models
 from torchvision.models import ResNet50_Weights
 from torchvision.transforms.v2 import CutMix
 from transformers import ViTMAEForPreTraining, ViTModel
-from modules.autoencoder import Encoder
-from modules.vit import vit_base_patch32_512
-from modules.densenet import DenseNetBackbone
 
 
 class MoleculeClassifier(pl.LightningModule):

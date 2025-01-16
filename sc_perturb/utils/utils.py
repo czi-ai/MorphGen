@@ -1,10 +1,14 @@
+import time
+
 import pytorch_lightning as pl
 from torch.utils.data import DataLoader, Dataset
-import time
+
 
 def test_num_workers(dataset: Dataset, batch_size: int, workers: int):
     loader = DataLoader(dataset, batch_size=batch_size, num_workers=workers)
-    print("Testing DataLoader with num_workers =", workers, " nof batches:", len(loader))
+    print(
+        "Testing DataLoader with num_workers =", workers, " nof batches:", len(loader)
+    )
 
     start_time = time.time()
     for i, batch in enumerate(loader):
@@ -30,7 +34,9 @@ def lr_finder(
     trainer: pl.Trainer,
 ):
     tuner = pl.tuner.Tuner(trainer)
-    lr_finder = tuner.lr_find(model=model, train_dataloaders=train_loader, val_dataloaders=val_loader)
+    lr_finder = tuner.lr_find(
+        model=model, train_dataloaders=train_loader, val_dataloaders=val_loader
+    )
     new_lr = lr_finder.suggestion()
     print(f"New learning rate: {new_lr}")
     model.hparams.lr = new_lr

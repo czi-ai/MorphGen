@@ -2,7 +2,9 @@ import os
 
 import requests
 
-REPLOGLE_URL = "https://insitro-research-2023-sams-vae.s3.amazonaws.com/data/replogle.h5ad"
+REPLOGLE_URL = (
+    "https://insitro-research-2023-sams-vae.s3.amazonaws.com/data/replogle.h5ad"
+)
 
 
 def download_replogle_dataset(force: bool = False):
