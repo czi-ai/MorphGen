@@ -6,13 +6,6 @@ from torchvision import models
 from torchvision.models import DenseNet161_Weights
 
 
-def initialize_weights(layer):
-    if isinstance(layer, nn.Linear):
-        nn.init.xavier_uniform_(layer.weight)
-        if layer.bias is not None:
-            nn.init.zeros_(layer.bias)
-
-
 class GradientReversalLayer(nn.Module):
     def __init__(self, lambda_: float = 1.0):
         super(GradientReversalLayer, self).__init__()
@@ -30,7 +23,8 @@ class DenseNetBackbone(nn.Module):
         super(DenseNetBackbone, self).__init__()
 
         # Load DenseNet161 backbone with pretrained weights
-        self.backbone = models.densenet161(weights=DenseNet161_Weights.IMAGENET1K_V1)
+        self.backbone = models.densenet161()
+        # self.backbone = models.densenet161(weights=DenseNet161_Weights.IMAGENET1K_V1)
         self.backbone.classifier = nn.Identity()
 
         if modify_first_layer:
@@ -52,7 +46,9 @@ class DenseNetwithClassifier(nn.Module):
         super(DenseNetwithClassifier, self).__init__()
 
         # Load DenseNet161 backbone with pretrained weights
-        self.backbone = models.densenet161(weights=DenseNet161_Weights.IMAGENET1K_V1)
+        # self.backbone = models.densenet161(weights=DenseNet161_Weights.IMAGENET1K_V1)
+        self.backbone = models.densenet161()
+
         self.backbone.classifier = nn.Identity()
 
         if modify_first_layer:
@@ -78,10 +74,6 @@ class DenseNetwithClassifier(nn.Module):
         # Classifier for perturbation classification (1139 classes)
         self.perturbation_classifier = nn.Linear(1024, num_classes_perturbation)
 
-        # initialize weights
-        self.fc1.apply(initialize_weights)
-        self.fc2.apply(initialize_weights)
-        self.perturbation_classifier.apply(initialize_weights)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         # Preprocess input with the initial layer

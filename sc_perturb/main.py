@@ -13,8 +13,8 @@ from pytorch_lightning.loggers import WandbLogger
 from sklearn.model_selection import train_test_split
 from torch.utils.data import DataLoader
 
-from sc_perturb.data.datamodule import CellDataModule
-from sc_perturb.pl_modules.pl_module import MoleculeClassifier
+from data.datamodule import CellDataModule
+from pl_modules.pl_module import MoleculeClassifier
 
 
 def process_embeddings(args):
@@ -110,7 +110,7 @@ def process_embeddings(args):
         print(f"Test Accuracy: {accuracy:.4f}")
 
 
-@hydra.main(config_path=".", config_name="rxrx1.yaml", version_base="1.2")
+@hydra.main(config_path="./cfgs/", config_name="rxrx1.yaml", version_base="1.2")
 def main(config: DictConfig):
     args = config
     # process_embeddings(args)
@@ -168,6 +168,7 @@ def main(config: DictConfig):
         logger=logger,
         callbacks=[lr_monitor, checkpoint_callback],
         log_every_n_steps=5,  # Log every step
+        # precision=16,
     )
     # lr_finder(model, train_loader, val_loader, trainer)
 

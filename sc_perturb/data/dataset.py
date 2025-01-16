@@ -71,10 +71,11 @@ class CustomTransform:
         t = [T.Resize(self.resize_shape)]
 
         # Perform augmentation steps
+        # adjust p such that (1-p)^3 = 0.5
         if self.augment:
-            t.append(T.RandomHorizontalFlip(p=0.5))  # Horizontal flip
-            t.append(T.RandomVerticalFlip(p=0.5))  # Vertical flip
-            t.append(RandomExactRotation(angles=[90, 180, 270], p=0.5))  # 90 degree rotations
+            t.append(T.RandomHorizontalFlip(p=0.2))  # Horizontal flip
+            t.append(T.RandomVerticalFlip(p=0.2))  # Vertical flip
+            t.append(RandomExactRotation(angles=[90, 180, 270], p=0.2))  # 90 degree rotations
 
         # Compose the transformations
         transform = T.Compose(t)
@@ -130,11 +131,12 @@ class CellDataset(Dataset):
         else:
             # Load and stack from PNG files
             images = []
-            for image_path in self.image_paths[idx]:
+            for image_path in eval(self.image_paths[idx]):
                 image = Image.open(image_path)
                 images.append(np.array(image))
             sample = np.stack(images, axis=0)  # Shape (6, H, W)
         # transform
         sample = torch.from_numpy(sample).float()
         sample = self.transform(sample)
-        return sample, self.sirna_ids[idx]
+        y = torch.tensor(self.sirna_ids[idx], dtype=torch.long)
+        return sample, y

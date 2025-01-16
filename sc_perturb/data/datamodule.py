@@ -9,7 +9,7 @@ from PIL import Image
 from sklearn.model_selection import train_test_split
 from torch.utils.data import DataLoader
 
-from sc_perturb.data.dataset import CellDataset
+from data.dataset import CellDataset
 
 
 class CellDataModule:
@@ -41,9 +41,13 @@ class CellDataModule:
         """Prepares the dataset by organizing metadata, mapping image file paths, and reserving train/val indexing."""
         # Reserve train/validation split
         train_metadata = self.metadata[self.metadata["dataset"] == "train"]
-        train_index, val_index = train_test_split(train_metadata.index, test_size=val_size, random_state=random_state)
-        self.metadata["train_index"] = self.metadata.index.isin(train_index)
-        self.metadata["val_index"] = self.metadata.index.isin(val_index)
+        if val_size == 0.0:
+            self.metadata["train_index"] = self.metadata["dataset"] == "train"
+            self.metadata["val_index"] = False
+        else:
+            train_index, val_index = train_test_split(train_metadata.index, test_size=val_size, random_state=random_state, stratify=train_metadata["sirna_id"])
+            self.metadata["train_index"] = self.metadata.index.isin(train_index)
+            self.metadata["val_index"] = self.metadata.index.isin(val_index)
 
         if os.path.exists(self.extended_metadata_file):
             print("Extended metadata already exists. Skipping setup.")
@@ -146,8 +150,8 @@ class CellDataModule:
             shuffle=True,
             num_workers=self.num_workers,
             pin_memory=True,
-            persistent_workers=True,
-            prefetch_factor=4,
+            # persistent_workers=True,
+            # prefetch_factor=4,
         )
 
     def get_val_loader(self) -> DataLoader:
@@ -174,8 +178,8 @@ class CellDataModule:
             shuffle=False,
             num_workers=self.num_workers,
             pin_memory=True,
-            persistent_workers=True,
-            prefetch_factor=4,
+            # persistent_workers=True,
+            # prefetch_factor=4,
         )
 
     def get_test_loader(self) -> DataLoader:
@@ -202,6 +206,6 @@ class CellDataModule:
             shuffle=False,
             num_workers=self.num_workers,
             pin_memory=True,
-            persistent_workers=True,
-            prefetch_factor=4,
+            # persistent_workers=True,
+            # prefetch_factor=4,
         )

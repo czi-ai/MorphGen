@@ -12,9 +12,9 @@ from torchvision import models
 from torchvision.models import ResNet50_Weights
 from torchvision.transforms.v2 import CutMix
 from transformers import ViTMAEForPreTraining, ViTModel
-from sc_perturb.modules.autoencoder import Encoder
-from sc_perturb.modules.vit import vit_base_patch32_512
-from sc_perturb.modules.densenet import DenseNetBackbone
+from modules.autoencoder import Encoder
+from modules.vit import vit_base_patch32_512
+from modules.densenet import DenseNetBackbone
 
 
 class MoleculeClassifier(pl.LightningModule):
@@ -22,12 +22,16 @@ class MoleculeClassifier(pl.LightningModule):
         super(MoleculeClassifier, self).__init__()
         self.save_hyperparameters()
 
-        self.initial_layer = nn.Conv2d(in_channels=6, out_channels=3, kernel_size=1, stride=1)  # reduce to 3 channels
+        self.initial_layer = nn.Conv2d(
+            in_channels=6, out_channels=3, kernel_size=1, stride=1
+        )  # reduce to 3 channels
         if args.encoder_type == "vit":
             self.encoder = ViTModel.from_pretrained("google/vit-base-patch16-224")
             self.encoder.pooler = None  # not using the pooler layer
         elif args.encoder_type == "channel_agnostic_vit":
-            self.initial_layer = nn.Identity()  # No initial layer for channel-agnostic ViT
+            self.initial_layer = (
+                nn.Identity()
+            )  # No initial layer for channel-agnostic ViT
             self.encoder = vit_base_patch32_512()
         elif args.encoder_type == "mae":
             self.encoder = ViTMAEForPreTraining.from_pretrained("facebook/vit-mae-base")
@@ -37,14 +41,29 @@ class MoleculeClassifier(pl.LightningModule):
             self.encoder = models.resnet50(weights=ResNet50_Weights.IMAGENET1K_V1)
             self.encoder.fc = nn.Identity()  # Remove final classification head
         elif args.encoder_type == "densenet":
-            self.initial_layer = nn.Identity() # no initial layer needed for modified DenseNet
+            self.initial_layer = (
+                nn.Identity()
+            )  # no initial layer needed for modified DenseNet
             self.encoder = DenseNetBackbone(modify_first_layer=True)
         elif args.encoder_type == "from_scratch":
             self.encoder = Encoder(args.num_layers, args.start_channel, args.img_size)
         else:
             raise ValueError(f"Unsupported encoder type: {args.encoder_type}")
 
-        self.classifier = nn.Linear(self._get_encoder_output_dim(args.img_size), args.num_classes)
+        if args.linear_classifier:
+            self.classifier = nn.Linear(
+                self._get_encoder_output_dim(args.img_size), args.num_classes
+            )
+        else:
+            self.classifier = nn.Sequential(
+                nn.Linear(self._get_encoder_output_dim(args.img_size), 1024),
+                nn.BatchNorm1d(1024),
+                nn.ReLU(),
+                nn.Linear(1024, 1024),
+                nn.BatchNorm1d(1024),
+                nn.ReLU(),
+                nn.Linear(1024, args.num_classes),
+            )
         self.criterion = nn.CrossEntropyLoss()
         self.cutmix_transform = CutMix(num_classes=args.num_classes, alpha=1.0)
         self.lr = args.max_lr
@@ -53,12 +72,12 @@ class MoleculeClassifier(pl.LightningModule):
         self.current_step = 0
         self.warmup_steps = args.warmup_steps
         self.augment = args.augment
-        self = torch.compile(self, mode="default")
+        # self = torch.compile(self)
 
     def on_train_start(self):
-        self.initial_layer.train(True)
-        self.encoder.train(True)
-        self.classifier.train(True)
+        self.initial_layer.train()
+        self.encoder.train()
+        self.classifier.train()
 
     def on_validation_start(self):
         self.initial_layer.eval()
@@ -70,15 +89,40 @@ class MoleculeClassifier(pl.LightningModule):
         self.encoder.eval()
         self.classifier.eval()
 
-    def log_metrics(self, prefix: str, loss: torch.Tensor, top1_acc: float, top5_acc: float):
+    def log_metrics(
+        self, prefix: str, loss: torch.Tensor, top1_acc: float, top5_acc: float
+    ):
         """Log metrics for train, validation, and test steps."""
-        self.log(f"{prefix}_loss", loss, on_step=True, on_epoch=True, prog_bar=True, sync_dist=True)
-        self.log(f"{prefix}_acc_top1", top1_acc, on_step=True, on_epoch=True, prog_bar=True, sync_dist=True)
-        self.log(f"{prefix}_acc_top5", top5_acc, on_step=True, on_epoch=True, prog_bar=True, sync_dist=True)
+        self.log(
+            f"{prefix}_loss",
+            loss,
+            on_step=True,
+            on_epoch=True,
+            prog_bar=True,
+            sync_dist=True,
+        )
+        self.log(
+            f"{prefix}_acc_top1",
+            top1_acc,
+            on_step=True,
+            on_epoch=True,
+            prog_bar=True,
+            sync_dist=True,
+        )
+        self.log(
+            f"{prefix}_acc_top5",
+            top5_acc,
+            on_step=True,
+            on_epoch=True,
+            prog_bar=True,
+            sync_dist=True,
+        )
 
-    def apply_augmentation(self, x: torch.Tensor, y: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor]:
-        """Apply augmentation like CutMix if conditions are met."""
-        if self.augment and torch.rand(1).item() < 0.5:
+    def apply_augmentation(
+        self, x: torch.Tensor, y: torch.Tensor
+    ) -> Tuple[torch.Tensor, torch.Tensor]:
+        """Apply augmentation CutMix"""
+        if self.augment and torch.rand(1).item() < 0.2:
             return self.cutmix_transform(x, y)
         return x, y
 
@@ -161,7 +205,14 @@ class MoleculeClassifier(pl.LightningModule):
         #         print(f"Parameter {name} is trainable but not used in the computation graph.")
         # breakpoint()
         grad_norm = torch.nn.utils.clip_grad_norm_(self.parameters(), max_norm=1.0)
-        self.log("grad_norm", grad_norm, on_step=True, on_epoch=False, prog_bar=True, sync_dist=True)
+        self.log(
+            "grad_norm",
+            grad_norm,
+            on_step=True,
+            on_epoch=False,
+            prog_bar=True,
+            sync_dist=True,
+        )
         # Set the learning rate explicitly
         lr = self._get_lr(self.current_step)
         for param_group in optimizer.param_groups:
@@ -177,11 +228,15 @@ class MoleculeClassifier(pl.LightningModule):
             features = self._process_features(dummy_img)
         return features.shape[1]
 
-    def compute_metrics(self, y_hat: torch.Tensor, y: torch.Tensor) -> Tuple[float, float]:
+    def compute_metrics(
+        self, y_hat: torch.Tensor, y: torch.Tensor
+    ) -> Tuple[float, float]:
         # calculate metrics checking if cutmix applied
         if y.ndimension() == 2:
             y = y.argmax(dim=1)
 
         top1_acc = (y_hat.argmax(dim=1) == y).float().mean()
-        top5_acc = (y_hat.topk(5, dim=1).indices == y.unsqueeze(1)).any(dim=1).float().mean()
+        top5_acc = (
+            (y_hat.topk(5, dim=1).indices == y.unsqueeze(1)).any(dim=1).float().mean()
+        )
         return top1_acc, top5_acc
