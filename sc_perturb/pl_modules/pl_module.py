@@ -1,5 +1,4 @@
 import inspect
-import math
 from typing import Tuple
 
 import pytorch_lightning as pl
@@ -7,16 +6,16 @@ import timm.models.vision_transformer as vit
 import torch
 import torch.nn as nn
 import torch.optim as optim
+from lion_pytorch import Lion
 from modules.autoencoder import Encoder
 from modules.densenet import DenseNetBackbone
 from modules.vit import vit_base_patch32_512
 from omegaconf import DictConfig
+from torch.optim.lr_scheduler import CosineAnnealingLR, LinearLR, SequentialLR
 from torchvision import models
 from torchvision.models import ResNet50_Weights
 from torchvision.transforms.v2 import CutMix
 from transformers import ViTMAEForPreTraining, ViTModel
-from lion_pytorch import Lion
-from torch.optim.lr_scheduler import SequentialLR, LinearLR, CosineAnnealingLR
 
 
 class MoleculeClassifier(pl.LightningModule):

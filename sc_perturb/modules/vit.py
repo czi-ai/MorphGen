@@ -95,7 +95,7 @@ class ChannelAgnosticPatchEmbed(vit.PatchEmbed):  # type: ignore[misc]
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         in_chans = x.shape[1]
         x = torch.stack(
-            [self.proj(x[:, i:i+1]) for i in range(in_chans)], dim=2
+            [self.proj(x[:, i : i + 1]) for i in range(in_chans)], dim=2
         )  # single project for all chans
         x = x.flatten(2).transpose(1, 2)  # BCMHW -> BNC
         return x
