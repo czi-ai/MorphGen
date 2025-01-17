@@ -142,7 +142,6 @@ def main(config: DictConfig):
     )  # ddp
     print("Gradient accumulation steps:", grad_accum_steps)
 
-
     model = MoleculeClassifier(args.model)
 
     # WandB Logger

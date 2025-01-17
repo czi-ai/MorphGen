@@ -19,15 +19,21 @@ class GradientReversalLayer(nn.Module):
 
 
 class DenseNetBackbone(nn.Module):
-    def __init__(self, modify_first_layer: Optional[bool] = False, pretrained: Optional[bool] = False):
+    def __init__(
+        self,
+        modify_first_layer: Optional[bool] = False,
+        pretrained: Optional[bool] = False,
+    ):
         super(DenseNetBackbone, self).__init__()
 
         # Load DenseNet161 backbone with pretrained weights
         if pretrained:
-            self.backbone = models.densenet161(weights=DenseNet161_Weights.IMAGENET1K_V1)
+            self.backbone = models.densenet161(
+                weights=DenseNet161_Weights.IMAGENET1K_V1
+            )
         else:
             self.backbone = models.densenet161()
-     
+
         self.backbone.classifier = nn.Identity()
 
         if modify_first_layer:
