@@ -247,7 +247,7 @@ class MoleculeClassifier(pl.LightningModule):
         # Log the learning rate
         self.log(
             "lr",
-            optimizer.param_groups[0].lr,
+            optimizer.param_groups[0]["lr"],
             on_step=True,
             on_epoch=False,
             prog_bar=True,
