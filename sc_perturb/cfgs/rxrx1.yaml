@@ -20,7 +20,7 @@ embedding_folder: embeddings
 seed: 1337
 holdout_ratio: 0.2
 batch_size: 64
-effective_batch_size: 1024
+effective_batch_size: 2048
 save_numpy: True
 num_workers: 0
 
@@ -32,14 +32,15 @@ model:
   start_channel: 32
   num_classes: Null
   encoder_type: "channel_agnostic_vit" # channel_agnostic_vit, vit, mae, resnet50, or from_scratch
+  optimizer_type: "lion" # adamw, sgd, or lion
   img_size: [512, 512]
-  warmup_steps: 50
-  max_lr: 3e-4
-  min_lr: 1e-5
+  warmup_epochs: 5
+  max_lr: 1e-4
+  min_lr: 1e-6
   num_epochs: 100
-  max_steps: Null
-  weight_decay: 0.01
+  weight_decay: 5e-2
   betas: [0.9, 0.95]
   eps: 1e-8
   augment: True
   linear_classifier: True
+  clip_grad_norm: 1e6 # no grad clipping

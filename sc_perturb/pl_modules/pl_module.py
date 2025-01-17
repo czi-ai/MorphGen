@@ -15,6 +15,8 @@ from torchvision import models
 from torchvision.models import ResNet50_Weights
 from torchvision.transforms.v2 import CutMix
 from transformers import ViTMAEForPreTraining, ViTModel
+from lion_pytorch import Lion
+from torch.optim.lr_scheduler import SequentialLR, LinearLR, CosineAnnealingLR
 
 
 class MoleculeClassifier(pl.LightningModule):
@@ -32,7 +34,7 @@ class MoleculeClassifier(pl.LightningModule):
             self.initial_layer = (
                 nn.Identity()
             )  # No initial layer for channel-agnostic ViT
-            self.encoder = vit_base_patch32_512()
+            self.encoder = vit_base_patch32_512()  # not pretrained
         elif args.encoder_type == "mae":
             self.encoder = ViTMAEForPreTraining.from_pretrained("facebook/vit-mae-base")
             self.encoder.train()
@@ -68,10 +70,10 @@ class MoleculeClassifier(pl.LightningModule):
         self.cutmix_transform = CutMix(num_classes=args.num_classes, alpha=1.0)
         self.lr = args.max_lr
         self.min_lr = args.min_lr
-        self.max_steps = args.max_steps
-        self.current_step = 0
-        self.warmup_steps = args.warmup_steps
+        self.num_epochs = args.num_epochs
+        self.warmup_epochs = args.warmup_epochs
         self.augment = args.augment
+        self.clip_grad_norm = args.clip_grad_norm
         # self = torch.compile(self)
 
     def on_train_start(self):
@@ -156,7 +158,6 @@ class MoleculeClassifier(pl.LightningModule):
 
         top1_acc, top5_acc = self.compute_metrics(y_hat, y)
         self.log_metrics("train", loss, top1_acc, top5_acc)
-        self.current_step += 1
         return loss
 
     def validation_step(self, batch: Tuple[torch.Tensor, torch.Tensor], batch_idx: int):
@@ -178,33 +179,64 @@ class MoleculeClassifier(pl.LightningModule):
         return loss
 
     def configure_optimizers(self) -> optim.Optimizer:
-        fused_avail = "fused" in inspect.signature(torch.optim.AdamW).parameters
-        self.optimizer = optim.AdamW(
-            self.parameters(),
-            lr=self.lr,
-            betas=(self.hparams.args.betas[0], self.hparams.args.betas[1]),
-            eps=self.hparams.args.eps,
-            weight_decay=self.hparams.args.weight_decay,
-            fused=fused_avail,
-        )
-        return [self.optimizer]
+        if self.hparams.args.optimizer_type == "sgd":
+            self.optimizer = optim.SGD(
+                self.parameters(),
+                lr=self.lr,
+                momentum=0.9,
+                weight_decay=self.hparams.args.weight_decay,
+            )
+        elif self.hparams.args.optimizer_type == "adamw":
+            fused_avail = "fused" in inspect.signature(torch.optim.AdamW).parameters
+            self.optimizer = optim.AdamW(
+                self.parameters(),
+                lr=self.lr,
+                betas=(self.hparams.args.betas[0], self.hparams.args.betas[1]),
+                eps=self.hparams.args.eps,
+                weight_decay=self.hparams.args.weight_decay,
+                fused=fused_avail,
+            )
+        elif self.hparams.args.optimizer_type == "lion":
+            self.optimizer = Lion(
+                self.parameters(),
+                lr=self.lr,
+                betas=(self.hparams.args.betas[0], self.hparams.args.betas[1]),
+                use_triton=True,
+                weight_decay=self.hparams.args.weight_decay,
+            )
 
-    def _get_lr(self, step: int) -> float:
-        if step < self.warmup_steps:
-            return self.lr * (step + 1) / self.warmup_steps
-        if step > self.max_steps:
-            return self.min_lr
-        decay_ratio = (step - self.warmup_steps) / (self.max_steps - self.warmup_steps)
-        coeff = 0.5 * (1 + math.cos(math.pi * decay_ratio))
-        new_lr = self.min_lr + coeff * (self.lr - self.min_lr)
-        return new_lr
+        # scheduler
+        # Define the linear warmup and cosine decay schedulers
+        warmup_scheduler = LinearLR(
+            self.optimizer,
+            start_factor=0.01,  # Start at 1% of the learning rate
+            total_iters=self.warmup_epochs,  # 5 epochs of warmup
+        )
+        cosine_scheduler = CosineAnnealingLR(
+            self.optimizer,
+            T_max=self.num_epochs - self.warmup_epochs,  # Remaining epochs after warmup
+            eta_min=self.min_lr,  # Minimum learning rate
+        )
+
+        # Combine the schedulers sequentially
+        scheduler = SequentialLR(
+            self.optimizer,
+            schedulers=[warmup_scheduler, cosine_scheduler],
+            milestones=[self.warmup_epochs],  # Switch to cosine decay after 5 epochs
+        )
+        return {
+            "optimizer": self.optimizer,
+            "lr_scheduler": {"scheduler": scheduler, "interval": "epoch"},
+        }
 
     def on_before_optimizer_step(self, optimizer: torch.optim.Optimizer):
         # for name, param in self.named_parameters():
         #     if param.requires_grad and param.grad is None:
         #         print(f"Parameter {name} is trainable but not used in the computation graph.")
         # breakpoint()
-        grad_norm = torch.nn.utils.clip_grad_norm_(self.parameters(), max_norm=1.0)
+        grad_norm = torch.nn.utils.clip_grad_norm_(
+            self.parameters(), max_norm=self.clip_grad_norm
+        )
         self.log(
             "grad_norm",
             grad_norm,
@@ -213,12 +245,15 @@ class MoleculeClassifier(pl.LightningModule):
             prog_bar=True,
             sync_dist=True,
         )
-        # Set the learning rate explicitly
-        lr = self._get_lr(self.current_step)
-        for param_group in optimizer.param_groups:
-            param_group["lr"] = lr
         # Log the learning rate
-        self.log("lr", lr, on_step=True, on_epoch=False, prog_bar=True, sync_dist=True)
+        self.log(
+            "lr",
+            optimizer.param_groups[0].lr,
+            on_step=True,
+            on_epoch=False,
+            prog_bar=True,
+            sync_dist=True,
+        )
 
     def _get_encoder_output_dim(self, img_size: Tuple[int, int]) -> int:
         """Compute the feature dimension of the encoder dynamically."""

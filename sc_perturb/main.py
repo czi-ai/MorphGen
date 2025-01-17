@@ -142,10 +142,9 @@ def main(config: DictConfig):
     )  # ddp
     print("Gradient accumulation steps:", grad_accum_steps)
 
-    total_steps = args.model.num_epochs * len(train_loader) // (grad_accum_steps * 2)
-    args.model.max_steps = total_steps
 
     model = MoleculeClassifier(args.model)
+
     # WandB Logger
     logger = WandbLogger(
         project=config.wandb.project,
@@ -175,12 +174,12 @@ def main(config: DictConfig):
         logger=logger,
         callbacks=[lr_monitor, checkpoint_callback],
         log_every_n_steps=5,  # Log every step
-        # precision=16,
     )
     # lr_finder(model, train_loader, val_loader, trainer)
 
     # Train the model
     trainer.fit(model, train_loader, val_loader)
+    # trainer.fit(model, train_loader)
 
     # Test the model
     trainer.test(model, test_loader)
