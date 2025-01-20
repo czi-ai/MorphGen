@@ -19,7 +19,7 @@ embedding_folder: embeddings
 # DATA HANDLEMENT
 seed: 1337
 holdout_ratio: 0.2
-batch_size: 64
+batch_size: 32
 effective_batch_size: 2048
 save_numpy: True
 num_workers: 0
@@ -31,12 +31,12 @@ model:
   num_layers: 6
   start_channel: 32
   num_classes: Null
-  encoder_type: "channel_agnostic_vit" # channel_agnostic_vit, vit, mae, resnet50, or from_scratch
-  optimizer_type: "lion" # adamw, sgd, or lion
+  encoder_type: "openphenom" # openphenom, channel_agnostic_vit, vit, mae, resnet50, or from_scratch
+  optimizer_type: "sgd" # adamw, sgd, or lion
   img_size: [512, 512]
-  warmup_epochs: 5
-  max_lr: 1e-4
-  min_lr: 1e-6
+  warmup_epochs: 0
+  max_lr: 1e-2
+  min_lr: 1e-3
   num_epochs: 100
   weight_decay: 5e-2
   betas: [0.9, 0.95]
@@ -44,3 +44,4 @@ model:
   augment: True
   linear_classifier: True
   clip_grad_norm: 1e6 # no grad clipping
+  freeze_encoder: True

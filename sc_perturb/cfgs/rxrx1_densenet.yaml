@@ -44,3 +44,4 @@ model:
   augment: True
   linear_classifier: False
   clip_grad_norm: 1e6
+  freeze_encoder: False

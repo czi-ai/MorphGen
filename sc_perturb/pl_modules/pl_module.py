@@ -9,6 +9,7 @@ import torch.optim as optim
 from lion_pytorch import Lion
 from modules.autoencoder import Encoder
 from modules.densenet import DenseNetBackbone
+from modules.openphenom import OpenPhenomEncoder
 from modules.vit import vit_base_patch32_512
 from omegaconf import DictConfig
 from torch.optim.lr_scheduler import CosineAnnealingLR, LinearLR, SequentialLR
@@ -22,13 +23,17 @@ class MoleculeClassifier(pl.LightningModule):
     def __init__(self, args: DictConfig):
         super(MoleculeClassifier, self).__init__()
         self.save_hyperparameters()
-
         self.initial_layer = nn.Conv2d(
             in_channels=6, out_channels=3, kernel_size=1, stride=1
         )  # reduce to 3 channels
         if args.encoder_type == "vit":
             self.encoder = ViTModel.from_pretrained("google/vit-base-patch16-224")
             self.encoder.pooler = None  # not using the pooler layer
+        elif args.encoder_type == "openphenom":
+            self.initial_layer = (
+                nn.Identity()
+            )  # No initial layer for channel-agnostic ViT
+            self.encoder = OpenPhenomEncoder()
         elif args.encoder_type == "channel_agnostic_vit":
             self.initial_layer = (
                 nn.Identity()
@@ -73,7 +78,14 @@ class MoleculeClassifier(pl.LightningModule):
         self.warmup_epochs = args.warmup_epochs
         self.augment = args.augment
         self.clip_grad_norm = args.clip_grad_norm
+        if args.freeze_encoder:  # Add this flag
+            self.freeze_encoder_weights()
         # self = torch.compile(self)
+
+    def freeze_encoder_weights(self):
+        """Freeze the encoder layers."""
+        for param in self.encoder.parameters():
+            param.requires_grad = False
 
     def on_train_start(self):
         self.initial_layer.train()
@@ -131,6 +143,8 @@ class MoleculeClassifier(pl.LightningModule):
         """Helper to process features based on the encoder type."""
         if isinstance(self.encoder, ViTModel):
             return self.encoder(x).last_hidden_state.mean(dim=1)
+        elif isinstance(self.encoder, OpenPhenomEncoder):
+            return self.encoder(x)
         elif isinstance(self.encoder, vit.VisionTransformer):
             return self.encoder(x)
         elif isinstance(self.encoder, ViTMAEForPreTraining):

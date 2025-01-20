@@ -118,6 +118,7 @@ def process_embeddings(args):
 @hydra.main(config_path="./cfgs/", config_name="rxrx1.yaml", version_base="1.2")
 def main(config: DictConfig):
     args = config
+
     # process_embeddings(args)
     # exit()
     seed_everything(args.seed)
@@ -132,14 +133,13 @@ def main(config: DictConfig):
     # Model instantiation
     num_classes = len(data_module.metadata["sirna_id"].unique())
     img_size = train_loader.dataset[0][0].shape
-
     args.model.img_size = tuple(img_size)
     args.model.num_classes = num_classes
 
-    # grad_accum_steps = args.effective_batch_size // (args.batch_size * 1) # single gpu
-    grad_accum_steps = args.effective_batch_size // (
-        args.batch_size * torch.cuda.device_count()
-    )  # ddp
+    grad_accum_steps = args.effective_batch_size // (args.batch_size * 1)  # single gpu
+    # grad_accum_steps = args.effective_batch_size // (
+    #     args.batch_size * torch.cuda.device_count()
+    # )  # ddp
     print("Gradient accumulation steps:", grad_accum_steps)
 
     model = MoleculeClassifier(args.model)
@@ -166,9 +166,9 @@ def main(config: DictConfig):
     trainer = pl.Trainer(
         max_epochs=args.model.num_epochs,
         accelerator="gpu",
-        # devices=1,
-        devices=torch.cuda.device_count(),
-        strategy="ddp",
+        devices=1,
+        # devices=torch.cuda.device_count(),
+        # strategy="ddp",
         accumulate_grad_batches=grad_accum_steps,
         logger=logger,
         callbacks=[lr_monitor, checkpoint_callback],
