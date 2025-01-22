@@ -22,9 +22,7 @@ class OpenPhenomEncoder(nn.Module):
         self.encoder.decoder_pred = None
         self.encoder.encoder.vit_backbone.fc_norm = None
 
-
     def iter_border_patches(self, width: int, height: int, patch_size: int):
-
         x_start, x_end, y_start, y_end = (0, width, 0, height)
 
         for x in range(x_start, x_end - patch_size + 1, patch_size):

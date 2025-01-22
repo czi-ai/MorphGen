@@ -2,13 +2,13 @@ from typing import Optional, Tuple
 
 import numpy as np
 import pandas as pd
+import pyarrow as pa
+import pyarrow.parquet as pq
 import torch
 from PIL import Image
 from torch.utils.data import Dataset
 from torchvision import transforms as T
 from torchvision.transforms import functional as TF
-import pyarrow as pa
-import pyarrow.parquet as pq
 
 
 class RandomExactRotation:

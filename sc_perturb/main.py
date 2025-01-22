@@ -6,16 +6,16 @@ import pytorch_lightning as pl
 import torch
 import torch.nn as nn
 import torch.optim as optim
+import torch.profiler
 from data.datamodule import CellDataModule
 from omegaconf import DictConfig
 from pl_modules.pl_module import MoleculeClassifier
 from pytorch_lightning import seed_everything
 from pytorch_lightning.callbacks import LearningRateMonitor, ModelCheckpoint
 from pytorch_lightning.loggers import WandbLogger
+from pytorch_lightning.profilers import PyTorchProfiler
 from sklearn.model_selection import train_test_split
 from torch.utils.data import DataLoader
-from pytorch_lightning.profilers import PyTorchProfiler
-import torch.profiler
 
 
 def process_embeddings(args):

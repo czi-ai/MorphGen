@@ -3,14 +3,14 @@ from typing import Optional, Tuple
 
 import numpy as np
 import pandas as pd
+import pyarrow as pa
+import pyarrow.parquet as pq
 import torch
 from data.dataset import CellDataset
 from omegaconf import DictConfig
 from PIL import Image
 from sklearn.model_selection import train_test_split
 from torch.utils.data import DataLoader
-import pyarrow as pa
-import pyarrow.parquet as pq
 
 
 class CellDataModule:
@@ -183,16 +183,16 @@ class CellDataModule:
         self.metadata["parquet_path"] = parquet_paths
         self.metadata.to_csv(self.extended_metadata_file, index=False)
 
-
     def load_sample_from_parquet(self, index: int) -> torch.Tensor:
         """Loads a single sample lazily from Parquet."""
         row = self.metadata.iloc[index]
         parquet_file_path = row["parquet_path"]
 
         table = pq.read_table(parquet_file_path)
-        stacked_images = np.array(table.column("data")).reshape(6, self.img_size, self.img_size)
+        stacked_images = np.array(table.column("data")).reshape(
+            6, self.img_size, self.img_size
+        )
         return torch.from_numpy(stacked_images).float()
-    
 
     def get_train_loader(self) -> DataLoader:
         """Creates a DataLoader for the training dataset.
