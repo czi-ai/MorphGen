@@ -1,13 +1,13 @@
 import time
 
+import pandas as pd
 import pytorch_lightning as pl
-from torch.utils.data import DataLoader, Dataset
-from data.datamodule import CellDataModule
-from sklearn.model_selection import train_test_split
 import torch
 import torch.nn as nn
-import pandas as pd
 import torch.optim as optim
+from data.datamodule import CellDataModule
+from sklearn.model_selection import train_test_split
+from torch.utils.data import DataLoader, Dataset
 
 
 def process_embeddings(args):
