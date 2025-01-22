@@ -14,6 +14,8 @@ from pytorch_lightning.callbacks import LearningRateMonitor, ModelCheckpoint
 from pytorch_lightning.loggers import WandbLogger
 from sklearn.model_selection import train_test_split
 from torch.utils.data import DataLoader
+from pytorch_lightning.profilers import PyTorchProfiler
+import torch.profiler
 
 
 def process_embeddings(args):
@@ -135,14 +137,14 @@ def main(config: DictConfig):
     img_size = train_loader.dataset[0][0].shape
     args.model.img_size = tuple(img_size)
     args.model.num_classes = num_classes
+    model = MoleculeClassifier(args.model)
 
+    # Gradient accumulation steps
     grad_accum_steps = args.effective_batch_size // (args.batch_size * 1)  # single gpu
     # grad_accum_steps = args.effective_batch_size // (
     #     args.batch_size * torch.cuda.device_count()
     # )  # ddp
     print("Gradient accumulation steps:", grad_accum_steps)
-
-    model = MoleculeClassifier(args.model)
 
     # WandB Logger
     logger = WandbLogger(
@@ -162,6 +164,19 @@ def main(config: DictConfig):
         filename="{epoch:02d}-{val_loss:.2f}",  # Naming convention for saved checkpoints
         save_top_k=1,  # Save only the best model
     )
+
+    # Define the PyTorch Profiler
+    # pytorch_profiler = PyTorchProfiler(
+    #     on_trace_ready=torch.profiler.tensorboard_trace_handler("./profiler_logs"),
+    #     record_shapes=True,  # Record shapes of the tensors
+    #     with_stack=True,  # Include stack trace
+    #     schedule=torch.profiler.schedule(
+    #         wait=1,  # Warm-up steps
+    #         warmup=1,  # Warm-up steps
+    #         active=3,  # Steps to profile
+    #         repeat=2,  # Repeat the profiling steps
+    #     ),
+    # )
     # Trainer
     trainer = pl.Trainer(
         max_epochs=args.model.num_epochs,
@@ -173,6 +188,7 @@ def main(config: DictConfig):
         logger=logger,
         callbacks=[lr_monitor, checkpoint_callback],
         log_every_n_steps=5,  # Log every step
+        # profiler=pytorch_profiler,
     )
     # lr_finder(model, train_loader, val_loader, trainer)
 

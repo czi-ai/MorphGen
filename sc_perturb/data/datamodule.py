@@ -9,6 +9,8 @@ from omegaconf import DictConfig
 from PIL import Image
 from sklearn.model_selection import train_test_split
 from torch.utils.data import DataLoader
+import pyarrow as pa
+import pyarrow.parquet as pq
 
 
 class CellDataModule:
@@ -16,9 +18,12 @@ class CellDataModule:
         self.data_dir = args.data_dir
         self.img_path = os.path.join(self.data_dir, "images")
         self.numpy_img_path = os.path.join(self.data_dir, "numpy_images")
+        self.parquet_path = os.path.join(self.data_dir, "parquet_data")
+
         self.metadata_file = os.path.join(self.data_dir, "metadata.csv")
         self.image_embed_file = os.path.join(self.data_dir, "embeddings.csv")
         self.save_numpy = args.save_numpy  # Boolean flag to determine operation mode
+        self.save_parquet = args.save_parquet
         self.batch_size = args.batch_size
         self.num_workers = args.num_workers
         self.img_size = args.model.img_size
@@ -35,6 +40,7 @@ class CellDataModule:
             self.metadata = pd.read_csv(self.extended_metadata_file)
         else:
             os.makedirs(self.numpy_img_path, exist_ok=True)
+            os.makedirs(self.parquet_path, exist_ok=True)
 
         self.setup(args.holdout_ratio, args.seed)
 
@@ -90,7 +96,9 @@ class CellDataModule:
 
         # Save numpy files if enabled
         if self.save_numpy:
-            self.save_all_samples()
+            self.save_all_samples_to_npy()
+        if self.save_parquet:
+            self.save_all_samples_to_parquet()
 
     def load_sample(self, index: int) -> Tuple[torch.Tensor, int]:
         row = self.metadata.iloc[index]
@@ -111,7 +119,7 @@ class CellDataModule:
         # find the site_id in metadata and return its sirna_id
         return self.metadata[self.metadata["site_id"] == site_id]["sirna_id"].values[0]
 
-    def save_all_samples(self):
+    def save_all_samples_to_npy(self):
         """Loads all samples, saves them as .npy files, and updates metadata with numpy file paths."""
         print("Saving samples as numpy files...")
         numpy_paths = []
@@ -127,9 +135,9 @@ class CellDataModule:
             numpy_file_path = os.path.join(
                 sample_dir, f"{row['well']}_s{row['site']}.npy"
             )
+            numpy_paths.append(numpy_file_path)
 
             if os.path.exists(numpy_file_path):
-                numpy_paths.append(numpy_file_path)
                 continue
 
             # Load the sample
@@ -137,13 +145,54 @@ class CellDataModule:
 
             # Save the sample as a numpy file
             np.save(numpy_file_path, sample.numpy())
-            numpy_paths.append(numpy_file_path)
 
         # Add numpy file paths to metadata
         self.metadata["numpy_path"] = numpy_paths
 
         # Save the extended metadata to a new CSV
         self.metadata.to_csv(self.extended_metadata_file, index=False)
+
+    def save_all_samples_to_parquet(self):
+        """Converts images to Parquet format and updates metadata."""
+        print("Converting images to Parquet format...")
+        parquet_paths = []
+
+        for index, row in self.metadata.iterrows():
+            cell_type_batch = row["experiment"]
+            plate = f"Plate{row['plate']}"
+            filename = f"{cell_type_batch}_{plate}_{row['well']}_s{row['site']}.parquet"
+            parquet_file_path = os.path.join(self.parquet_path, filename)
+
+            parquet_paths.append(parquet_file_path)
+
+            if os.path.exists(parquet_file_path):
+                continue
+
+            # Load and preprocess images
+            images = []
+            for image_path in row["image_paths"]:
+                image = Image.open(image_path)
+                images.append(np.array(image, dtype=np.uint8))
+
+            stacked_images = np.stack(images, axis=0)  # Shape (6, H, W)
+            table = pa.Table.from_arrays(
+                [pa.array(stacked_images.reshape(-1))], names=["data"]
+            )
+            pq.write_table(table, parquet_file_path)
+
+        self.metadata["parquet_path"] = parquet_paths
+        self.metadata.to_csv(self.extended_metadata_file, index=False)
+
+
+    def load_sample_from_parquet(self, index: int) -> torch.Tensor:
+        """Loads a single sample lazily from Parquet."""
+        row = self.metadata.iloc[index]
+        parquet_file_path = row["parquet_path"]
+
+        table = pq.read_table(parquet_file_path)
+        stacked_images = np.array(table.column("data")).reshape(6, self.img_size, self.img_size)
+        return torch.from_numpy(stacked_images).float()
+    
 
     def get_train_loader(self) -> DataLoader:
         """Creates a DataLoader for the training dataset.
@@ -169,7 +218,7 @@ class CellDataModule:
             shuffle=True,
             num_workers=self.num_workers,
             pin_memory=True,
-            # persistent_workers=True,
+            persistent_workers=True,
             # prefetch_factor=4,
         )
 
@@ -197,7 +246,7 @@ class CellDataModule:
             shuffle=False,
             num_workers=self.num_workers,
             pin_memory=True,
-            # persistent_workers=True,
+            persistent_workers=True,
             # prefetch_factor=4,
         )
 
@@ -225,6 +274,6 @@ class CellDataModule:
             shuffle=False,
             num_workers=self.num_workers,
             pin_memory=True,
-            # persistent_workers=True,
+            persistent_workers=True,
             # prefetch_factor=4,
         )

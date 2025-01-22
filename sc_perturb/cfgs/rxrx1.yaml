@@ -20,9 +20,10 @@ embedding_folder: embeddings
 seed: 1337
 holdout_ratio: 0.2
 batch_size: 32
-effective_batch_size: 2048
+effective_batch_size: 512
 save_numpy: True
-num_workers: 0
+save_parquet: True
+num_workers: 2
 
 augment: True
 normalize: True
@@ -32,16 +33,16 @@ model:
   start_channel: 32
   num_classes: Null
   encoder_type: "openphenom" # openphenom, channel_agnostic_vit, vit, mae, resnet50, or from_scratch
-  optimizer_type: "sgd" # adamw, sgd, or lion
+  optimizer_type: "adamw" # adamw, sgd, or lion
   img_size: [512, 512]
   warmup_epochs: 0
-  max_lr: 1e-2
-  min_lr: 1e-3
+  max_lr: 1e-4
+  min_lr: 1e-5
   num_epochs: 100
   weight_decay: 5e-2
   betas: [0.9, 0.95]
   eps: 1e-8
   augment: True
   linear_classifier: True
+  freeze_encoder: False
   clip_grad_norm: 1e6 # no grad clipping
-  freeze_encoder: True

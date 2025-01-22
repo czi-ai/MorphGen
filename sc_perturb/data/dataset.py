@@ -7,6 +7,8 @@ from PIL import Image
 from torch.utils.data import Dataset
 from torchvision import transforms as T
 from torchvision.transforms import functional as TF
+import pyarrow as pa
+import pyarrow.parquet as pq
 
 
 class RandomExactRotation:
@@ -102,17 +104,22 @@ class CellDataset(Dataset):
         augment: Optional[bool] = False,
         normalize: Optional[bool] = False,
         use_numpy: Optional[bool] = True,
+        use_parquet: Optional[bool] = True,
         split: Optional[str] = "train",
     ):
         self.metadata = metadata
         self.image_paths = metadata["image_paths"].values
         self.sirna_ids = metadata["sirna_id"].values
         self.use_numpy = use_numpy
+        self.use_parquet = use_parquet
         self.img_size = img_size
         self.augment = augment
         self.normalize = normalize
         if use_numpy:
             self.numpy_paths = metadata["numpy_path"].values
+        if use_parquet:
+            self.parquet_paths = metadata["parquet_path"].values
+
         # to tensor transform
         # self.transform = trn.Compose([
         #     trn.ToTensor(),
@@ -132,7 +139,15 @@ class CellDataset(Dataset):
 
     def __getitem__(self, idx: int) -> tuple[torch.Tensor, int]:
         # row = self.metadata.iloc[idx]
-        if self.use_numpy:
+        if self.use_parquet:
+            # Load from .parquet file
+            # table = pq.read_table(self.parquet_paths[idx])
+            # sample = np.array(table.column("data")).reshape(6, self.img_size, self.img_size)
+            with pa.memory_map(self.parquet_paths[idx], "r") as source:
+                table = pq.read_table(source)
+                sample = np.array(table.column("data")).reshape(6, *self.img_size)
+
+        elif self.use_numpy:
             # Load from .npy file
             sample = np.load(self.numpy_paths[idx], mmap_mode="r")
             sample = np.copy(sample)

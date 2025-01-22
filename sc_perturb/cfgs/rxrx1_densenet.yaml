@@ -22,6 +22,7 @@ holdout_ratio: 0.2
 batch_size: 32
 effective_batch_size: 512
 save_numpy: True
+save_parquet: True
 num_workers: 0
 
 augment: True

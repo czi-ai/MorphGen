@@ -34,6 +34,7 @@ class MoleculeClassifier(pl.LightningModule):
                 nn.Identity()
             )  # No initial layer for channel-agnostic ViT
             self.encoder = OpenPhenomEncoder()
+            self.encoder.encoder.decoder = None  # Remove the decoder head
         elif args.encoder_type == "channel_agnostic_vit":
             self.initial_layer = (
                 nn.Identity()
@@ -78,9 +79,10 @@ class MoleculeClassifier(pl.LightningModule):
         self.warmup_epochs = args.warmup_epochs
         self.augment = args.augment
         self.clip_grad_norm = args.clip_grad_norm
-        if args.freeze_encoder:  # Add this flag
+        self.freeze_encoder = args.freeze_encoder
+        if self.freeze_encoder:  # Add this flag
             self.freeze_encoder_weights()
-        # self = torch.compile(self)
+        self = torch.compile(self)
 
     def freeze_encoder_weights(self):
         """Freeze the encoder layers."""
@@ -89,7 +91,10 @@ class MoleculeClassifier(pl.LightningModule):
 
     def on_train_start(self):
         self.initial_layer.train()
-        self.encoder.train()
+        if self.freeze_encoder:
+            self.encoder.eval()
+        else:
+            self.encoder.train()
         self.classifier.train()
 
     def on_validation_start(self):
@@ -160,7 +165,11 @@ class MoleculeClassifier(pl.LightningModule):
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         x = self.initial_layer(x)
-        features = self._process_features(x)
+        if self.freeze_encoder:
+            with torch.no_grad():
+                features = self._process_features(x)
+        else:
+            features = self._process_features(x)
         return self.classifier(features)
 
     def training_step(self, batch: Tuple[torch.Tensor, torch.Tensor], batch_idx: int):
