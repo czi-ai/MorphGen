@@ -29,6 +29,7 @@ class CellDataModule:
         self.img_size = args.model.img_size
         self.augment = args.augment
         self.normalize = args.normalize
+        self.resize = args.resize
         # Read metadata
         self.metadata = pd.read_csv(self.metadata_file)
 
@@ -210,6 +211,7 @@ class CellDataModule:
             img_size=self.img_size,
             augment=self.augment,
             normalize=self.normalize,
+            resize=self.resize,
             split="train",
         )
         return DataLoader(
@@ -238,6 +240,7 @@ class CellDataModule:
             img_size=self.img_size,
             normalize=self.normalize,
             augment=self.augment,
+            resize=self.resize,
             split="val",
         )
         return DataLoader(
@@ -266,6 +269,7 @@ class CellDataModule:
             img_size=self.img_size,
             normalize=self.normalize,
             augment=self.augment,
+            resize=self.resize,
             split="test",
         )
         return DataLoader(

@@ -34,10 +34,10 @@ def main(config: DictConfig):
     model = MoleculeClassifier(args.model)
 
     # Gradient accumulation steps
-    grad_accum_steps = args.effective_batch_size // (args.batch_size * 1)  # single gpu
-    # grad_accum_steps = args.effective_batch_size // (
-    #     args.batch_size * torch.cuda.device_count()
-    # )  # ddp
+    # grad_accum_steps = args.effective_batch_size // (args.batch_size * 1)  # single gpu
+    grad_accum_steps = args.effective_batch_size // (
+        args.batch_size * torch.cuda.device_count()
+    )  # ddp
     print("Gradient accumulation steps:", grad_accum_steps)
 
     # WandB Logger
@@ -75,9 +75,9 @@ def main(config: DictConfig):
     trainer = pl.Trainer(
         max_epochs=args.model.num_epochs,
         accelerator="gpu",
-        devices=1,
-        # devices=torch.cuda.device_count(),
-        # strategy="ddp",
+        # devices=1,
+        devices=torch.cuda.device_count(),
+        strategy="ddp",
         accumulate_grad_batches=grad_accum_steps,
         logger=logger,
         callbacks=[lr_monitor, checkpoint_callback],

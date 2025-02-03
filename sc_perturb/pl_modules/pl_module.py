@@ -16,7 +16,7 @@ from torch.optim.lr_scheduler import CosineAnnealingLR, LinearLR, SequentialLR
 from torchvision import models
 from torchvision.models import ResNet50_Weights
 from torchvision.transforms.v2 import CutMix
-from transformers import ViTMAEForPreTraining, ViTModel
+from transformers import ViTMAEForPreTraining, ViTModel, ViTConfig
 
 
 class MoleculeClassifier(pl.LightningModule):
@@ -27,7 +27,9 @@ class MoleculeClassifier(pl.LightningModule):
             in_channels=6, out_channels=3, kernel_size=1, stride=1
         )  # reduce to 3 channels
         if args.encoder_type == "vit":
-            self.encoder = ViTModel.from_pretrained("google/vit-base-patch16-224")
+            configuration = ViTConfig()
+            self.encoder = ViTModel(configuration)
+            # self.encoder = ViTModel.from_pretrained("google/vit-base-patch16-224")
             self.encoder.pooler = None  # not using the pooler layer
         elif args.encoder_type == "openphenom":
             self.initial_layer = (

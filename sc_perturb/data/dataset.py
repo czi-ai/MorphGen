@@ -101,6 +101,7 @@ class CellDataset(Dataset):
         self,
         metadata: pd.DataFrame,
         img_size: Optional[Tuple[int, int]] = (224, 224),
+        resize: Optional[Tuple[int, int]] = (224, 224),
         augment: Optional[bool] = False,
         normalize: Optional[bool] = False,
         use_numpy: Optional[bool] = True,
@@ -115,6 +116,7 @@ class CellDataset(Dataset):
         self.img_size = img_size
         self.augment = augment
         self.normalize = normalize
+        self.resize = resize
         if use_numpy:
             self.numpy_paths = metadata["numpy_path"].values
         if use_parquet:
@@ -127,11 +129,11 @@ class CellDataset(Dataset):
         # ])
         if split == "train":
             self.transform = CustomTransform(
-                augment=augment, normalize=normalize, img_size=self.img_size
+                augment=augment, normalize=normalize, img_size=self.resize
             )
         else:
             self.transform = CustomTransform(
-                augment=False, normalize=normalize, img_size=self.img_size
+                augment=False, normalize=normalize, img_size=self.resize
             )
 
     def __len__(self) -> int:
