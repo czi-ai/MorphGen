@@ -8,7 +8,7 @@ wandb:
 
 
 # DIRECTORIES FOR DATA
-data_dir: ./../../data/rxrx1
+data_dir: /mnt/pvc/AutoSync/data/rxrx1
 embedding_path: Null
 
 # DIRECTORIES FOR RESULTS

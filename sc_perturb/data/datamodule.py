@@ -137,7 +137,6 @@ class CellDataModule:
                 sample_dir, f"{row['well']}_s{row['site']}.npy"
             )
             numpy_paths.append(numpy_file_path)
-
             if os.path.exists(numpy_file_path):
                 continue
 
@@ -165,7 +164,6 @@ class CellDataModule:
             parquet_file_path = os.path.join(self.parquet_path, filename)
 
             parquet_paths.append(parquet_file_path)
-
             if os.path.exists(parquet_file_path):
                 continue
 
