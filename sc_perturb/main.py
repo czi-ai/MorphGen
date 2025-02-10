@@ -4,19 +4,30 @@ import torch
 import torch.profiler
 from data.datamodule import CellDataModule
 from omegaconf import DictConfig
-from pl_modules.pl_module import MoleculeClassifier
+from pl_modules.pl_module import MoleculeClassifier, PerturbationContrastiveModule
 from pytorch_lightning import seed_everything
 from pytorch_lightning.callbacks import LearningRateMonitor, ModelCheckpoint
 from pytorch_lightning.loggers import WandbLogger
-from pytorch_lightning.profilers import PyTorchProfiler
+# from pytorch_lightning.profilers import PyTorchProfiler
 
+def create_model(args, img_size, num_classes):
+    if args.train_contrastive:
+        config = args.cont_model
+        model_cls = PerturbationContrastiveModule
+    else:
+        config = args.clf_model
+        model_cls = MoleculeClassifier
+
+    # Common configuration setup
+    config.img_size = tuple(img_size)
+    config.num_classes = num_classes
+
+    return config, model_cls(config)
 
 @hydra.main(config_path="./cfgs/", config_name="rxrx1.yaml", version_base="1.2")
 def main(config: DictConfig):
     args = config
 
-    # process_embeddings(args)
-    # exit()
     seed_everything(args.seed)
     torch.set_float32_matmul_precision("high")
     # print(args)
@@ -29,9 +40,8 @@ def main(config: DictConfig):
     # Model instantiation
     num_classes = len(data_module.metadata["sirna_id"].unique())
     img_size = train_loader.dataset[0][0].shape
-    args.model.img_size = tuple(img_size)
-    args.model.num_classes = num_classes
-    model = MoleculeClassifier(args.model)
+
+    args.model, model = create_model(args, img_size, num_classes)
 
     # Gradient accumulation steps
     # grad_accum_steps = args.effective_batch_size // (args.batch_size * 1)  # single gpu
@@ -39,6 +49,7 @@ def main(config: DictConfig):
         args.batch_size * torch.cuda.device_count()
     )  # ddp
     print("Gradient accumulation steps:", grad_accum_steps)
+    grad_accum_steps = 1
 
     # WandB Logger
     logger = WandbLogger(
@@ -75,13 +86,14 @@ def main(config: DictConfig):
     trainer = pl.Trainer(
         max_epochs=args.model.num_epochs,
         accelerator="gpu",
-        # devices=1,
-        devices=torch.cuda.device_count(),
-        strategy="ddp",
+        devices=1,
+        # devices=torch.cuda.device_count(),
+        # strategy="ddp",
         accumulate_grad_batches=grad_accum_steps,
         logger=logger,
         callbacks=[lr_monitor, checkpoint_callback],
         log_every_n_steps=5,  # Log every step
+        overfit_batches=2,
         # profiler=pytorch_profiler,
     )
     # lr_finder(model, train_loader, val_loader, trainer)

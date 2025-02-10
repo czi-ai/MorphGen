@@ -10,7 +10,100 @@ from data.dataset import CellDataset
 from omegaconf import DictConfig
 from PIL import Image
 from sklearn.model_selection import train_test_split
-from torch.utils.data import DataLoader
+from torch.utils.data import DataLoader, Sampler
+from pytorch_lightning import seed_everything
+
+
+def get_loader(
+    metadata: pd.DataFrame,
+    use_numpy: bool,
+    img_size: Tuple[int, int],
+    augment: bool,
+    normalize: bool,
+    resize: Tuple[int, int],
+    split: str,
+    batch_size: int,
+    train_contrastive: bool,
+    num_workers: int,
+    shuffle: bool,
+) -> DataLoader:
+    dataloader_kwargs = {
+        "num_workers": num_workers,
+        "pin_memory": True,
+        "persistent_workers": True,
+    }
+    dataset = CellDataset(
+        metadata,
+        use_numpy=use_numpy,
+        img_size=img_size,
+        augment=augment,
+        normalize=normalize,
+        resize=resize,
+        split=split,
+    )
+    num_positives = 4
+    num_classes_per_batch = batch_size // num_positives
+    sampler = ClassBalancedBatchSampler(
+        metadata["sirna_id"],
+        num_classes=num_classes_per_batch,
+        num_samples=num_positives,
+        drop_last=True,
+    )
+    if train_contrastive:
+        dataloader_kwargs["batch_sampler"] = sampler
+    else:
+        dataloader_kwargs["batch_size"] = batch_size
+        dataloader_kwargs["shuffle"] = shuffle
+
+    return DataLoader(dataset, **dataloader_kwargs)
+
+
+class ClassBalancedBatchSampler(Sampler):
+    def __init__(self, labels, num_classes, num_samples, drop_last=True):
+        """
+        Args:
+            labels (list or array-like): A list of labels for each example in the dataset.
+            num_classes (int): The number of distinct classes to include in each batch.
+            num_samples (int): The number of samples per class in each batch.
+            drop_last (bool): Whether to drop the last incomplete batch.
+        """
+        self.labels = np.array(labels)
+        self.num_classes = num_classes
+        self.num_samples = num_samples
+        self.drop_last = drop_last
+
+        # Build a dictionary: label -> list of indices
+        self.label_to_indices = {}
+        for idx, label in enumerate(self.labels):
+            if label not in self.label_to_indices:
+                self.label_to_indices[label] = []
+            self.label_to_indices[label].append(idx)
+        self.unique_labels = list(self.label_to_indices.keys())
+
+    def __iter__(self):
+        # Determine the number of batches per epoch.
+        # Here we choose a number based on the total number of unique labels.
+        num_batches = len(self.unique_labels) // self.num_classes
+        # seed_everything(0, verbose=False)
+        for _ in range(num_batches):
+            # Randomly select num_classes unique labels.
+            selected_labels = np.random.choice(
+                self.unique_labels, self.num_classes, replace=False
+            )
+            batch = []
+            for label in selected_labels:
+                indices = self.label_to_indices[label]
+                # If there are not enough samples for a class, sample with replacement.
+                if len(indices) < self.num_samples:
+                    chosen = np.random.choice(indices, self.num_samples, replace=True)
+                else:
+                    chosen = np.random.choice(indices, self.num_samples, replace=False)
+                batch.extend(chosen)
+            yield batch
+
+    def __len__(self):
+        # Returns the number of batches per epoch.
+        return len(self.unique_labels) // self.num_classes
 
 
 class CellDataModule:
@@ -26,10 +119,11 @@ class CellDataModule:
         self.save_parquet = args.save_parquet
         self.batch_size = args.batch_size
         self.num_workers = args.num_workers
-        self.img_size = args.model.img_size
+        self.img_size = args.img_size
         self.augment = args.augment
         self.normalize = args.normalize
         self.resize = args.resize
+        self.train_contrastive = args.train_contrastive
         # Read metadata
         self.metadata = pd.read_csv(self.metadata_file)
 
@@ -137,6 +231,7 @@ class CellDataModule:
                 sample_dir, f"{row['well']}_s{row['site']}.npy"
             )
             numpy_paths.append(numpy_file_path)
+
             if os.path.exists(numpy_file_path):
                 continue
 
@@ -164,6 +259,7 @@ class CellDataModule:
             parquet_file_path = os.path.join(self.parquet_path, filename)
 
             parquet_paths.append(parquet_file_path)
+
             if os.path.exists(parquet_file_path):
                 continue
 
@@ -202,24 +298,18 @@ class CellDataModule:
         Returns:
             DataLoader: Train DataLoader.
         """
-        train_metadata = self.metadata[self.metadata["train_index"]]
-        train_dataset = CellDataset(
-            train_metadata,
+        return get_loader(
+            metadata=self.metadata[self.metadata["train_index"]],
             use_numpy=self.save_numpy,
             img_size=self.img_size,
             augment=self.augment,
             normalize=self.normalize,
             resize=self.resize,
             split="train",
-        )
-        return DataLoader(
-            train_dataset,
             batch_size=self.batch_size,
-            shuffle=True,
+            train_contrastive=self.train_contrastive,
             num_workers=self.num_workers,
-            pin_memory=True,
-            persistent_workers=True,
-            # prefetch_factor=4,
+            shuffle=True,
         )
 
     def get_val_loader(self) -> DataLoader:
@@ -231,24 +321,18 @@ class CellDataModule:
         Returns:
             DataLoader: Validation DataLoader.
         """
-        val_metadata = self.metadata[self.metadata["val_index"]]
-        val_dataset = CellDataset(
-            val_metadata,
+        return get_loader(
+            metadata=self.metadata[self.metadata["val_index"]],
             use_numpy=self.save_numpy,
             img_size=self.img_size,
-            normalize=self.normalize,
             augment=self.augment,
+            normalize=self.normalize,
             resize=self.resize,
             split="val",
-        )
-        return DataLoader(
-            val_dataset,
             batch_size=self.batch_size,
-            shuffle=False,
+            train_contrastive=self.train_contrastive,
             num_workers=self.num_workers,
-            pin_memory=True,
-            persistent_workers=True,
-            # prefetch_factor=4,
+            shuffle=False,
         )
 
     def get_test_loader(self) -> DataLoader:
@@ -260,22 +344,16 @@ class CellDataModule:
         Returns:
             DataLoader: Test DataLoader.
         """
-        test_metadata = self.metadata[self.metadata["dataset"] == "test"]
-        test_dataset = CellDataset(
-            test_metadata,
+        return get_loader(
+            metadata=self.metadata[self.metadata["dataset"] == "test"],
             use_numpy=self.save_numpy,
             img_size=self.img_size,
-            normalize=self.normalize,
             augment=self.augment,
+            normalize=self.normalize,
             resize=self.resize,
             split="test",
-        )
-        return DataLoader(
-            test_dataset,
             batch_size=self.batch_size,
-            shuffle=False,
+            train_contrastive=self.train_contrastive,
             num_workers=self.num_workers,
-            pin_memory=True,
-            persistent_workers=True,
-            # prefetch_factor=4,
+            shuffle=False,
         )

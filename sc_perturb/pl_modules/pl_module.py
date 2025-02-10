@@ -7,7 +7,7 @@ import torch
 import torch.nn as nn
 import torch.optim as optim
 from lion_pytorch import Lion
-from modules.autoencoder import Encoder
+from losses.supervised_contrastive_loss import SupervisedContrastiveLoss
 from modules.densenet import DenseNetBackbone
 from modules.openphenom import OpenPhenomEncoder
 from modules.vit import vit_base_patch32_512
@@ -22,40 +22,32 @@ from transformers import ViTMAEForPreTraining, ViTModel, ViTConfig
 class MoleculeClassifier(pl.LightningModule):
     def __init__(self, args: DictConfig):
         super(MoleculeClassifier, self).__init__()
-        self.save_hyperparameters()
-        self.initial_layer = nn.Conv2d(
-            in_channels=6, out_channels=3, kernel_size=1, stride=1
-        )  # reduce to 3 channels
+        # Set up initial layer: if the encoder expects 3-channel input, convert 6 channels accordingly.
+        if args.encoder_type in ["vit", "mae", "resnet50"]:
+            self.initial_layer = nn.Conv2d(
+                in_channels=6, out_channels=3, kernel_size=1, stride=1
+            )
+        else:
+            self.initial_layer = nn.Identity()
+        # Initialize the encoder backbone based on the type specified in args.
         if args.encoder_type == "vit":
-            configuration = ViTConfig()
+            configuration = ViTConfig()  # adjust configuration as needed
             self.encoder = ViTModel(configuration)
-            # self.encoder = ViTModel.from_pretrained("google/vit-base-patch16-224")
-            self.encoder.pooler = None  # not using the pooler layer
+            self.encoder.pooler = None
         elif args.encoder_type == "openphenom":
-            self.initial_layer = (
-                nn.Identity()
-            )  # No initial layer for channel-agnostic ViT
             self.encoder = OpenPhenomEncoder()
-            self.encoder.encoder.decoder = None  # Remove the decoder head
+            self.encoder.encoder.decoder = None
         elif args.encoder_type == "channel_agnostic_vit":
-            self.initial_layer = (
-                nn.Identity()
-            )  # No initial layer for channel-agnostic ViT
             self.encoder = vit_base_patch32_512()  # not pretrained
         elif args.encoder_type == "mae":
             self.encoder = ViTMAEForPreTraining.from_pretrained("facebook/vit-mae-base")
             self.encoder.train()
-            self.encoder.decoder = None  # Remove the decoder head
+            self.encoder.decoder = None
         elif args.encoder_type == "resnet50":
             self.encoder = models.resnet50(weights=ResNet50_Weights.IMAGENET1K_V1)
-            self.encoder.fc = nn.Identity()  # Remove final classification head
+            self.encoder.fc = nn.Identity()
         elif args.encoder_type == "densenet":
-            self.initial_layer = (
-                nn.Identity()
-            )  # no initial layer needed for modified DenseNet
             self.encoder = DenseNetBackbone(modify_first_layer=True)
-        elif args.encoder_type == "from_scratch":
-            self.encoder = Encoder(args.num_layers, args.start_channel, args.img_size)
         else:
             raise ValueError(f"Unsupported encoder type: {args.encoder_type}")
 
@@ -66,13 +58,14 @@ class MoleculeClassifier(pl.LightningModule):
         else:
             self.classifier = nn.Sequential(
                 nn.Linear(self._get_encoder_output_dim(args.img_size), 1024),
-                nn.BatchNorm1d(1024),
+                nn.BatchNorm1d(args.projection_hidden_dim),
                 nn.ReLU(),
-                nn.Linear(1024, 1024),
-                nn.BatchNorm1d(1024),
+                nn.Linear(args.projection_hidden_dim, args.projection_hidden_dim),
+                nn.BatchNorm1d(args.projection_hidden_dim),
                 nn.ReLU(),
-                nn.Linear(1024, args.num_classes),
+                nn.Linear(args.projection_hidden_dim, args.num_classes),
             )
+
         self.criterion = nn.CrossEntropyLoss()
         self.cutmix_transform = CutMix(num_classes=args.num_classes, alpha=1.0)
         self.lr = args.max_lr
@@ -82,8 +75,11 @@ class MoleculeClassifier(pl.LightningModule):
         self.augment = args.augment
         self.clip_grad_norm = args.clip_grad_norm
         self.freeze_encoder = args.freeze_encoder
+        self.save_hyperparameters()
+
         if self.freeze_encoder:  # Add this flag
             self.freeze_encoder_weights()
+
         self = torch.compile(self)
 
     def freeze_encoder_weights(self):
@@ -160,8 +156,6 @@ class MoleculeClassifier(pl.LightningModule):
             return self.encoder(x)
         elif isinstance(self.encoder, DenseNetBackbone):
             return self.encoder(x)
-        elif isinstance(self.encoder, Encoder):
-            return self.encoder(x).view(x.size(0), -1)
         else:
             raise ValueError("Unknown encoder type")
 
@@ -281,7 +275,7 @@ class MoleculeClassifier(pl.LightningModule):
 
     def _get_encoder_output_dim(self, img_size: Tuple[int, int]) -> int:
         """Compute the feature dimension of the encoder dynamically."""
-        dummy_img = torch.ones(1, *img_size)  # Batch size = 1
+        dummy_img = torch.ones(1, *img_size, device=self.device)  # Batch size = 1
         dummy_img = self.initial_layer(dummy_img)
         with torch.no_grad():
             features = self._process_features(dummy_img)
@@ -299,3 +293,255 @@ class MoleculeClassifier(pl.LightningModule):
             (y_hat.topk(5, dim=1).indices == y.unsqueeze(1)).any(dim=1).float().mean()
         )
         return top1_acc, top5_acc
+
+
+class PerturbationContrastiveModule(pl.LightningModule):
+    def __init__(self, args: DictConfig):
+        """
+        Args:
+            args: configuration containing:
+                - encoder_type (str): type of encoder to use ("vit", "openphenom", etc.)
+                - img_size (tuple): image dimensions, e.g. (6, 512, 512)
+                - projection_hidden_dim (int): hidden dimension of the projection MLP
+                - projection_dim (int): output embedding dimension
+                - temperature (float): temperature parameter for the contrastive loss
+                - freeze_encoder (bool): whether to freeze the encoder during training
+                - optimizer_type, max_lr, min_lr, weight_decay, betas, eps, warmup_epochs, num_epochs (others)
+        """
+        super(PerturbationContrastiveModule, self).__init__()
+
+        # Set up initial layer: if the encoder expects 3-channel input, convert 6 channels accordingly.
+        if args.encoder_type in ["vit", "mae", "resnet50"]:
+            self.initial_layer = nn.Conv2d(
+                in_channels=6, out_channels=3, kernel_size=1, stride=1
+            )
+        else:
+            self.initial_layer = nn.Identity()
+
+        # Initialize the encoder backbone based on the type specified in args.
+        if args.encoder_type == "vit":
+            configuration = ViTConfig()  # adjust configuration as needed
+            self.encoder = ViTModel(configuration)
+            self.encoder.pooler = None
+        elif args.encoder_type == "openphenom":
+            self.encoder = OpenPhenomEncoder()
+            self.encoder.encoder.decoder = None
+        elif args.encoder_type == "channel_agnostic_vit":
+            self.encoder = vit_base_patch32_512()  # not pretrained
+        elif args.encoder_type == "mae":
+            self.encoder = ViTMAEForPreTraining.from_pretrained("facebook/vit-mae-base")
+            self.encoder.train()
+            self.encoder.decoder = None
+        elif args.encoder_type == "resnet50":
+            self.encoder = models.resnet50(weights=ResNet50_Weights.IMAGENET1K_V1)
+            self.encoder.fc = nn.Identity()
+        elif args.encoder_type == "densenet":
+            self.encoder = DenseNetBackbone(modify_first_layer=True)
+        else:
+            raise ValueError(f"Unsupported encoder type: {args.encoder_type}")
+
+        # Projection head: maps encoder features to a space where contrastive loss is applied.
+        encoder_output_dim = self._get_encoder_output_dim(args.img_size)
+        self.projection_head = nn.Sequential(
+            nn.Linear(encoder_output_dim, args.projection_dim),
+            nn.ReLU(),
+            nn.Linear(args.projection_dim, args.projection_dim),
+        )
+        self.temperature = args.temperature
+        self.criterion = SupervisedContrastiveLoss(temperature=self.temperature)
+        self.freeze_encoder = args.freeze_encoder
+        self.clip_grad_norm = args.clip_grad_norm
+        if self.freeze_encoder:
+            self.freeze_encoder_weights()
+
+        self.save_hyperparameters()
+        # Optionally compile the module with torch.compile (if using PyTorch 2.0+)
+        self = torch.compile(self)
+
+    def freeze_encoder_weights(self):
+        """Freeze the encoder layers if specified."""
+        for param in self.encoder.parameters():
+            param.requires_grad = False
+
+    def _process_features(self, x: torch.Tensor) -> torch.Tensor:
+        """
+        Process input x through the encoder and extract feature representations.
+        The implementation depends on the type of encoder being used.
+        """
+        # For ViT-like models with last_hidden_state
+        if hasattr(self.encoder, "last_hidden_state"):
+            return self.encoder(x).last_hidden_state.mean(dim=1)
+        elif hasattr(self.encoder, "forward"):
+            return self.encoder(x)
+        else:
+            raise ValueError("Unknown encoder type")
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        """
+        Forward pass: applies initial layer, encoder, then the projection head.
+        """
+        x = self.initial_layer(x)
+        if self.freeze_encoder:
+            with torch.no_grad():
+                features = self._process_features(x)
+        else:
+            features = self._process_features(x)
+        embedding = self.projection_head(features)
+        return embedding
+
+    def training_step(self, batch: Tuple[torch.Tensor, torch.Tensor], batch_idx: int):
+        """
+        Training step for contrastive learning.
+
+        The input batch is (X, y) where X is a batch of images and y is a batch of perturbation labels.
+        Images with the same perturbation (same label) are treated as positives.
+        """
+        x, y = batch  # x: [B, 6, H, W], y: [B]
+        # print(y)
+        # Compute embeddings from the encoder + projection head
+        embeddings = self.forward(x)  # [B, D]
+
+        # Compute supervised contrastive loss
+        loss = self.criterion(embeddings, y)
+
+        self.log(
+            "train_loss",
+            loss,
+            on_step=True,
+            on_epoch=True,
+            prog_bar=True,
+            sync_dist=True,
+        )
+        return loss
+    
+    def validation_step(self, batch: Tuple[torch.Tensor, torch.Tensor], batch_idx: int):
+        """
+        Validation step for contrastive learning.
+
+        The input batch is (X, y) where X is a batch of images and y is a batch of perturbation labels.
+        Images with the same perturbation (same label) are treated as positives.
+        """
+        x, y = batch  # x: [B, 6, H, W], y: [B]
+
+        # Compute embeddings from the encoder + projection head
+        embeddings = self.forward(x)  # [B, D]
+
+        # Compute supervised contrastive loss
+        loss = self.criterion(embeddings, y)
+
+        self.log(
+            "val_loss",
+            loss,
+            on_step=True,
+            on_epoch=True,
+            prog_bar=True,
+            sync_dist=True,
+        )
+        return loss
+
+    def test_step(self, batch: Tuple[torch.Tensor, torch.Tensor], batch_idx: int):
+        """
+        Test step for contrastive learning.
+
+        The input batch is (X, y) where X is a batch of images and y is a batch of perturbation labels.
+        Images with the same perturbation (same label) are treated as positives.
+        """
+        x, y = batch  # x: [B, 6, H, W], y: [B]
+
+        # Compute embeddings from the encoder + projection head
+        embeddings = self.forward(x)  # [B, D]
+
+        # Compute supervised contrastive loss
+        loss = self.criterion(embeddings, y)
+
+        self.log(
+            "test_loss",
+            loss,
+            on_step=True,
+            on_epoch=True,
+            prog_bar=True,
+            sync_dist=True,
+        )
+
+    def configure_optimizers(self) -> dict:
+        """Configure the optimizer and learning rate scheduler similarly to your classifier."""
+        args = self.hparams.args
+        if args.optimizer_type == "sgd":
+            optimizer = optim.SGD(
+                self.parameters(),
+                lr=args.max_lr,
+                momentum=0.9,
+                weight_decay=args.weight_decay,
+            )
+        elif args.optimizer_type == "adamw":
+            fused_avail = "fused" in inspect.signature(optim.AdamW).parameters
+            optimizer = optim.AdamW(
+                self.parameters(),
+                lr=args.max_lr,
+                betas=(args.betas[0], args.betas[1]),
+                eps=args.eps,
+                weight_decay=args.weight_decay,
+                fused=fused_avail,
+            )
+        elif args.optimizer_type == "lion":
+            optimizer = Lion(
+                self.parameters(),
+                lr=args.max_lr,
+                betas=(args.betas[0], args.betas[1]),
+                use_triton=True,
+                weight_decay=args.weight_decay,
+            )
+        else:
+            raise ValueError(f"Unsupported optimizer type: {args.optimizer_type}")
+
+        # Setup schedulers: linear warmup followed by cosine annealing
+        warmup_scheduler = LinearLR(
+            optimizer,
+            start_factor=0.01,
+            total_iters=args.warmup_epochs,
+        )
+        cosine_scheduler = CosineAnnealingLR(
+            optimizer,
+            T_max=args.num_epochs - args.warmup_epochs,
+            eta_min=args.min_lr,
+        )
+        scheduler = SequentialLR(
+            optimizer,
+            schedulers=[warmup_scheduler, cosine_scheduler],
+            milestones=[args.warmup_epochs],
+        )
+        return {
+            "optimizer": optimizer,
+            "lr_scheduler": {"scheduler": scheduler, "interval": "epoch"},
+        }
+    
+    def on_before_optimizer_step(self, optimizer: torch.optim.Optimizer):
+        # for name, param in self.named_parameters():
+        #     if param.requires_grad and param.grad is None:
+        #         print(f"Parameter {name} is trainable but not used in the computation graph.")
+        #     elif param.requires_grad:
+        #         print(name)
+        # breakpoint()
+        grad_norm = torch.nn.utils.clip_grad_norm_(
+            self.parameters(), max_norm=self.clip_grad_norm
+        )
+        self.log(
+            "grad_norm",
+            grad_norm,
+            on_step=True,
+            on_epoch=False,
+            prog_bar=True,
+            sync_dist=True,
+        )
+        
+
+    def _get_encoder_output_dim(self, img_size: tuple) -> int:
+        """
+        Compute the output dimension of the encoder dynamically using a dummy input.
+        """
+        # Create a dummy input on the current device
+        dummy_img = torch.ones(1, *img_size, device=self.device)
+        dummy_img = self.initial_layer(dummy_img)
+        with torch.no_grad():
+            features = self._process_features(dummy_img)
+        return features.shape[1]
