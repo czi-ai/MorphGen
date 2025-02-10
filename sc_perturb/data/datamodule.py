@@ -7,10 +7,11 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 import torch
 from data.dataset import CellDataset
+from data.sampler import ClassBalancedBatchSampler
 from omegaconf import DictConfig
 from PIL import Image
 from sklearn.model_selection import train_test_split
-from torch.utils.data import DataLoader, Sampler
+from torch.utils.data import DataLoader, BatchSampler
 from pytorch_lightning import seed_everything
 
 
@@ -41,69 +42,22 @@ def get_loader(
         resize=resize,
         split=split,
     )
-    num_positives = 4
-    num_classes_per_batch = batch_size // num_positives
-    sampler = ClassBalancedBatchSampler(
-        metadata["sirna_id"],
-        num_classes=num_classes_per_batch,
-        num_samples=num_positives,
-        drop_last=True,
-    )
+    
     if train_contrastive:
+        num_positives = 4
+        num_classes_per_batch = batch_size // num_positives
+        sampler = ClassBalancedBatchSampler(
+            metadata["sirna_id"],
+            num_classes=num_classes_per_batch,
+            num_samples=num_positives,
+            drop_last=True,
+        )
         dataloader_kwargs["batch_sampler"] = sampler
     else:
         dataloader_kwargs["batch_size"] = batch_size
         dataloader_kwargs["shuffle"] = shuffle
 
     return DataLoader(dataset, **dataloader_kwargs)
-
-
-class ClassBalancedBatchSampler(Sampler):
-    def __init__(self, labels, num_classes, num_samples, drop_last=True):
-        """
-        Args:
-            labels (list or array-like): A list of labels for each example in the dataset.
-            num_classes (int): The number of distinct classes to include in each batch.
-            num_samples (int): The number of samples per class in each batch.
-            drop_last (bool): Whether to drop the last incomplete batch.
-        """
-        self.labels = np.array(labels)
-        self.num_classes = num_classes
-        self.num_samples = num_samples
-        self.drop_last = drop_last
-
-        # Build a dictionary: label -> list of indices
-        self.label_to_indices = {}
-        for idx, label in enumerate(self.labels):
-            if label not in self.label_to_indices:
-                self.label_to_indices[label] = []
-            self.label_to_indices[label].append(idx)
-        self.unique_labels = list(self.label_to_indices.keys())
-
-    def __iter__(self):
-        # Determine the number of batches per epoch.
-        # Here we choose a number based on the total number of unique labels.
-        num_batches = len(self.unique_labels) // self.num_classes
-        # seed_everything(0, verbose=False)
-        for _ in range(num_batches):
-            # Randomly select num_classes unique labels.
-            selected_labels = np.random.choice(
-                self.unique_labels, self.num_classes, replace=False
-            )
-            batch = []
-            for label in selected_labels:
-                indices = self.label_to_indices[label]
-                # If there are not enough samples for a class, sample with replacement.
-                if len(indices) < self.num_samples:
-                    chosen = np.random.choice(indices, self.num_samples, replace=True)
-                else:
-                    chosen = np.random.choice(indices, self.num_samples, replace=False)
-                batch.extend(chosen)
-            yield batch
-
-    def __len__(self):
-        # Returns the number of batches per epoch.
-        return len(self.unique_labels) // self.num_classes
 
 
 class CellDataModule:

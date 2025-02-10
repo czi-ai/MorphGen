@@ -89,11 +89,12 @@ def main(config: DictConfig):
         devices=1,
         # devices=torch.cuda.device_count(),
         # strategy="ddp",
+        # use_distributed_sampler=False,
         accumulate_grad_batches=grad_accum_steps,
         logger=logger,
         callbacks=[lr_monitor, checkpoint_callback],
         log_every_n_steps=5,  # Log every step
-        overfit_batches=2,
+        overfit_batches=16,
         # profiler=pytorch_profiler,
     )
     # lr_finder(model, train_loader, val_loader, trainer)
