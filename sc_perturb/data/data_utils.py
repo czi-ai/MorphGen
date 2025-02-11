@@ -1,0 +1,120 @@
+import numpy as np
+
+
+DEFAULT_CHANNELS = (0, 1, 2, 3, 4, 5)
+RGB_MAP = {
+    0: {
+        'rgb': np.array([19, 0, 249]),
+        'range': [0, 51]
+    },
+    1: {
+        'rgb': np.array([42, 255, 31]),
+        'range': [0, 107]
+    },
+    2: {
+        'rgb': np.array([255, 0, 25]),
+        'range': [0, 64]
+    },
+    3: {
+        'rgb': np.array([45, 255, 252]),
+        'range': [0, 191]
+    },
+    4: {
+        'rgb': np.array([250, 0, 253]),
+        'range': [0, 89]
+    },
+    5: {
+        'rgb': np.array([254, 255, 40]),
+        'range': [0, 191]
+    }
+}
+
+def convert_tensor_to_rgb(t, channels=DEFAULT_CHANNELS, vmax=255, rgb_map=RGB_MAP):
+    """
+    Reference: https://github.com/recursionpharma/rxrx1-utils/blob/d34b2b0db0af1cb4fe357573bb8de76bd042b34f/rxrx/io.py#L61
+    Converts and returns the image data as RGB image
+
+    Parameters
+    ----------
+    t : np.ndarray
+        original image data
+    channels : list of int
+        channels to include
+    vmax : int
+        the max value used for scaling
+    rgb_map : dict
+        the color mapping for each channel
+        See rxrx.io.RGB_MAP to see what the defaults are.
+
+    Returns
+    -------
+    np.ndarray the image data of the site as RGB channels
+    """
+    colored_channels = []
+    for i, channel in enumerate(channels):
+        x = (t[:, :, i] / vmax) / \
+            ((rgb_map[channel]['range'][1] - rgb_map[channel]['range'][0]) / 255) + \
+            rgb_map[channel]['range'][0] / 255
+        x = np.where(x > 1., 1., x)
+        x_rgb = np.array(
+            np.outer(x, rgb_map[channel]['rgb']).reshape(512, 512, 3),
+            dtype=int)
+        colored_channels.append(x_rgb)
+    im = np.array(np.array(colored_channels).sum(axis=0), dtype=int)
+    im = np.where(im > 255, 255, im)
+    return im
+
+
+def vectorized_convert_tensor_to_rgb(t, channels=DEFAULT_CHANNELS, vmax=255, rgb_map=RGB_MAP):
+    """
+    Vectorized conversion and returns the image data as RGB image
+
+    Parameters
+    ----------
+    t : np.ndarray
+        original batch of image data
+    channels : list of int
+        channels to include
+    vmax : int
+        the max value used for scaling
+    rgb_map : dict
+        the color mapping for each channel
+        See rxrx.io.RGB_MAP to see what the defaults are.
+
+    Returns
+    -------
+    np.ndarray
+    The converted image data as an array of shape (B, 3, H, W) with values in [0, 255].
+    """
+    B, C, H, W = t.shape
+    n_channels = len(channels)
+    t_selected = t[:, channels, :, :]
+    factors = np.array([((rgb_map[channel]['range'][1] - rgb_map[channel]['range'][0]) / 255) for channel in channels])
+    offsets = np.array([rgb_map[channel]['range'][0] / 255 for channel in channels])
+    factors = factors.reshape(1, n_channels, 1, 1)
+    offsets = offsets.reshape(1, n_channels, 1, 1)
+    rgb_map_channels = np.array([rgb_map[channel]['rgb'] for channel in channels])
+    x = (t_selected / vmax) / factors + offsets
+    x = np.where(x > 1., 1., x)
+    x_rgb = np.array(
+        np.einsum('bchw,cp->bcphw', x, rgb_map_channels),
+        dtype=int)
+    im = np.array(x_rgb.sum(axis=1), dtype=int)
+    im = np.where(im > 255, 255, im)
+    return im
+
+
+
+if __name__ == "__main__":
+    sample = np.random.randint(low=0, high=255, size=16*6*512*512).reshape(6, 16, 512, 512)
+
+    # test the functions if they return the same result
+    im_res = []
+    sample_weird = sample.transpose(0, 2, 3, 1)
+    for img in sample_weird:
+        im_res.append(convert_tensor_to_rgb(img))
+    im = np.array(im_res)
+    im = np.transpose(im, (0, 3, 1, 2))
+    im_vec = vectorized_convert_tensor_to_rgb(sample)
+    assert np.allclose(im, im_vec), "The two functions do not return the same result."
+    print("The two functions return the same result.")

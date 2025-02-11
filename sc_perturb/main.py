@@ -49,7 +49,6 @@ def main(config: DictConfig):
         args.batch_size * torch.cuda.device_count()
     )  # ddp
     print("Gradient accumulation steps:", grad_accum_steps)
-    grad_accum_steps = 1
 
     # WandB Logger
     logger = WandbLogger(
@@ -86,15 +85,15 @@ def main(config: DictConfig):
     trainer = pl.Trainer(
         max_epochs=args.model.num_epochs,
         accelerator="gpu",
-        devices=1,
-        # devices=torch.cuda.device_count(),
-        # strategy="ddp",
+        # devices=1,
+        devices=torch.cuda.device_count(),
+        strategy="ddp",
         # use_distributed_sampler=False,
         accumulate_grad_batches=grad_accum_steps,
         logger=logger,
         callbacks=[lr_monitor, checkpoint_callback],
         log_every_n_steps=5,  # Log every step
-        overfit_batches=16,
+        # overfit_batches=16,
         # profiler=pytorch_profiler,
     )
     # lr_finder(model, train_loader, val_loader, trainer)

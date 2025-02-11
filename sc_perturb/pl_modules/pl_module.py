@@ -23,7 +23,7 @@ class MoleculeClassifier(pl.LightningModule):
     def __init__(self, args: DictConfig):
         super(MoleculeClassifier, self).__init__()
         # Set up initial layer: if the encoder expects 3-channel input, convert 6 channels accordingly.
-        if args.encoder_type in ["vit", "mae", "resnet50"]:
+        if args.encoder_type in ["vit", "mae", "resnet50"] and not args.reduce_channels:
             self.initial_layer = nn.Conv2d(
                 in_channels=6, out_channels=3, kernel_size=1, stride=1
             )
@@ -311,7 +311,7 @@ class PerturbationContrastiveModule(pl.LightningModule):
         super(PerturbationContrastiveModule, self).__init__()
 
         # Set up initial layer: if the encoder expects 3-channel input, convert 6 channels accordingly.
-        if args.encoder_type in ["vit", "mae", "resnet50"]:
+        if args.encoder_type in ["vit", "mae", "resnet50"] and not args.reduce_channels:
             self.initial_layer = nn.Conv2d(
                 in_channels=6, out_channels=3, kernel_size=1, stride=1
             )

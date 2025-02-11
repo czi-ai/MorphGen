@@ -22,6 +22,7 @@ def get_loader(
     augment: bool,
     normalize: bool,
     resize: Tuple[int, int],
+    reduce_channels: bool,
     split: str,
     batch_size: int,
     train_contrastive: bool,
@@ -40,6 +41,7 @@ def get_loader(
         augment=augment,
         normalize=normalize,
         resize=resize,
+        reduce_channels=reduce_channels,
         split=split,
     )
     
@@ -78,6 +80,7 @@ class CellDataModule:
         self.normalize = args.normalize
         self.resize = args.resize
         self.train_contrastive = args.train_contrastive
+        self.reduce_channels = args.reduce_channels
         # Read metadata
         self.metadata = pd.read_csv(self.metadata_file)
 
@@ -259,6 +262,7 @@ class CellDataModule:
             augment=self.augment,
             normalize=self.normalize,
             resize=self.resize,
+            reduce_channels=self.reduce_channels,
             split="train",
             batch_size=self.batch_size,
             train_contrastive=self.train_contrastive,
@@ -282,6 +286,7 @@ class CellDataModule:
             augment=self.augment,
             normalize=self.normalize,
             resize=self.resize,
+            reduce_channels=self.reduce_channels,
             split="val",
             batch_size=self.batch_size,
             train_contrastive=self.train_contrastive,
@@ -305,6 +310,7 @@ class CellDataModule:
             augment=self.augment,
             normalize=self.normalize,
             resize=self.resize,
+            reduce_channels=self.reduce_channels,
             split="test",
             batch_size=self.batch_size,
             train_contrastive=self.train_contrastive,

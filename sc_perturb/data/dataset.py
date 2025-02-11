@@ -10,6 +10,7 @@ from torch.utils.data import Dataset
 from torchvision import transforms as T
 from torchvision.transforms import functional as TF
 
+from data.data_utils import vectorized_convert_tensor_to_rgb
 
 class RandomExactRotation:
     def __init__(self, angles, p=0.5):
@@ -102,6 +103,7 @@ class CellDataset(Dataset):
         metadata: pd.DataFrame,
         img_size: Optional[Tuple[int, int]] = (224, 224),
         resize: Optional[Tuple[int, int]] = (224, 224),
+        reduce_channels: Optional[bool] = False,
         augment: Optional[bool] = False,
         normalize: Optional[bool] = False,
         use_numpy: Optional[bool] = True,
@@ -117,6 +119,9 @@ class CellDataset(Dataset):
         self.augment = augment
         self.normalize = normalize
         self.resize = resize
+        self.reduce_channels = reduce_channels
+
+
         if use_numpy:
             self.numpy_paths = metadata["numpy_path"].values
         if use_parquet:
@@ -160,7 +165,8 @@ class CellDataset(Dataset):
                 image = Image.open(image_path)
                 images.append(np.array(image))
             sample = np.stack(images, axis=0)  # Shape (6, H, W)
-        # transform
+        if self.reduce_channels:
+            sample = vectorized_convert_tensor_to_rgb(sample.reshape(1, *sample.shape))[0]
         sample = torch.from_numpy(sample).float()
         sample = self.transform(sample)
         y = torch.tensor(self.sirna_ids[idx], dtype=torch.long)
