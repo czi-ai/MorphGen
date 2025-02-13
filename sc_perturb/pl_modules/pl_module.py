@@ -464,7 +464,14 @@ class PerturbationContrastiveModule(pl.LightningModule):
             self._dequeue_and_enqueue(embeddings.detach().clone(), y)
 
             if (self.queue_mask.sum() == self.queue_size) and batch_idx % 16 == 0:
-                # Log the positives
+                plot_queue_umap(
+                    self.queue_feats.detach().cpu().numpy(),
+                    self.queue_labels.detach().cpu().numpy(),
+                    self.num_classes,
+                    self.global_step,
+                    self.logger,
+                    pick=10,
+                )
                 self.log(
                     "min_nof_positives",
                     positives_sum.min(),
@@ -496,15 +503,6 @@ class PerturbationContrastiveModule(pl.LightningModule):
                     on_epoch=False,
                     prog_bar=False,
                     sync_dist=True,
-                )
-
-                plot_queue_umap(
-                    self.queue_feats.detach().cpu().numpy(),
-                    self.queue_labels.detach().cpu().numpy(),
-                    self.num_classes,
-                    self.global_step,
-                    self.log,
-                    pick=10,
                 )
 
         else:

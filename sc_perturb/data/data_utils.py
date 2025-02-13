@@ -1,52 +1,60 @@
 import numpy as np
 import matplotlib.pyplot as plt
 import umap
+import wandb
 
 
 def plot_queue_umap(queue_feats, queue_labels, num_classes, counter, logger, pick=10):
     """
-    Plot the UMAP of the queue features
+    Plot the UMAP of the queue features.
 
     Parameters
     ----------
     queue_feats : np.ndarray
-        The queue features
+        The queue features.
     queue_labels : np.ndarray
-        The queue labels
+        The queue labels.
     num_classes : int
-        The number of classes
-    counter: int
-        The counter for the plot
-    logger: wandb.Logger
-    pick: int
-        The number of classes to pick
-
-    Returns
-    -------
-    None
+        The number of classes.
+    counter : int
+        The counter for the plot (e.g., current step).
+    logger : wandb.Logger
+        The wandb logger.
+    pick : int
+        The number of classes to pick.
     """
-
-    # pick randomly num_classes
+    # Randomly pick `pick` classes out of the available ones.
     idx = np.random.choice(num_classes, pick, replace=False)
-    queue_feats = np.concatenate([queue_feats[queue_labels == i] for i in idx], axis=0)
-    queue_labels = np.concatenate(
+
+    # Concatenate features and labels for the selected classes.
+    selected_feats = np.concatenate(
+        [queue_feats[queue_labels == i] for i in idx], axis=0
+    )
+    selected_labels = np.concatenate(
         [queue_labels[queue_labels == i] for i in idx], axis=0
     )
+
+    # Apply UMAP to reduce dimensionality.
     reducer = umap.UMAP()
-    embedding = reducer.fit_transform(queue_feats)
-    plt.figure(figsize=(12, 10))
+    embedding = reducer.fit_transform(selected_feats)
+
+    # Create a new figure.
+    fig, ax = plt.subplots(figsize=(12, 10))
     for i in idx:
-        mask = queue_labels == i
-        plt.scatter(embedding[mask, 0], embedding[mask, 1], label=str(i))
-    plt.legend()
-    plt.title(f"Queue UMAP at Step {counter}")
+        mask = selected_labels == i
+        ax.scatter(embedding[mask, 0], embedding[mask, 1], label=str(i))
+    ax.legend()
+    ax.set_title(f"Queue UMAP at Step {counter}")
 
+    # Save the figure locally (optional).
     save_path = f"./plots/queue_umap_{counter}.png"
-    plt.savefig(save_path)
-    plt.close()  # Close the figure to free memory
+    fig.savefig(save_path)
 
-    # Log the saved image
-    logger.log({"queue_umap": save_path})
+    # Log the figure to wandb using the logger.
+    logger.experiment.log({"queue_umap": wandb.Image(fig)})
+
+    # Close the figure to free up memory.
+    plt.close(fig)
 
 
 DEFAULT_CHANNELS = (0, 1, 2, 3, 4, 5)
