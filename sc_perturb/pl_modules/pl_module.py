@@ -8,6 +8,7 @@ import torch.nn as nn
 import torch.optim as optim
 from lion_pytorch import Lion
 from losses.supervised_contrastive_loss import SupervisedContrastiveLoss
+from data.data_utils import plot_queue_umap
 from modules.densenet import DenseNetBackbone
 from modules.openphenom import OpenPhenomEncoder
 from modules.vit import vit_base_patch32_512
@@ -75,6 +76,7 @@ class MoleculeClassifier(pl.LightningModule):
         self.augment = args.augment
         self.clip_grad_norm = args.clip_grad_norm
         self.freeze_encoder = args.freeze_encoder
+        self.num_classes = args.num_classes
         self.save_hyperparameters()
 
         if self.freeze_encoder:  # Add this flag
@@ -348,14 +350,34 @@ class PerturbationContrastiveModule(pl.LightningModule):
             nn.Linear(args.projection_dim, args.projection_dim),
         )
         self.temperature = args.temperature
-        self.criterion = SupervisedContrastiveLoss(temperature=self.temperature)
+        self.moco = args.moco
+        self.num_classes = args.num_classes
+
+        if self.moco:
+            # Initialize the queue with dummy values.
+            self.register_buffer(
+                "queue_feats", torch.randn(args.queue_size, args.projection_dim)
+            )
+            self.register_buffer(
+                "queue_labels", torch.zeros(args.queue_size, dtype=torch.long)
+            )
+            # Initialize a boolean mask to track valid entries; all start as False.
+            self.register_buffer(
+                "queue_mask", torch.zeros(args.queue_size, dtype=torch.bool)
+            )
+            self.queue_ptr = 0
+            self.queue_size = args.queue_size
+
+        self.criterion = SupervisedContrastiveLoss(
+            temperature=self.temperature, moco=self.moco
+        )
         self.freeze_encoder = args.freeze_encoder
         self.clip_grad_norm = args.clip_grad_norm
+
         if self.freeze_encoder:
             self.freeze_encoder_weights()
 
         self.save_hyperparameters()
-        # Optionally compile the module with torch.compile (if using PyTorch 2.0+)
         self = torch.compile(self)
 
     def freeze_encoder_weights(self):
@@ -364,14 +386,18 @@ class PerturbationContrastiveModule(pl.LightningModule):
             param.requires_grad = False
 
     def _process_features(self, x: torch.Tensor) -> torch.Tensor:
-        """
-        Process input x through the encoder and extract feature representations.
-        The implementation depends on the type of encoder being used.
-        """
-        # For ViT-like models with last_hidden_state
-        if hasattr(self.encoder, "last_hidden_state"):
+        """Helper to process features based on the encoder type."""
+        if isinstance(self.encoder, ViTModel):
             return self.encoder(x).last_hidden_state.mean(dim=1)
-        elif hasattr(self.encoder, "forward"):
+        elif isinstance(self.encoder, OpenPhenomEncoder):
+            return self.encoder(x)
+        elif isinstance(self.encoder, vit.VisionTransformer):
+            return self.encoder(x)
+        elif isinstance(self.encoder, ViTMAEForPreTraining):
+            return self.encoder.vit(x).last_hidden_state.mean(dim=1)
+        elif isinstance(self.encoder, models.ResNet):
+            return self.encoder(x)
+        elif isinstance(self.encoder, DenseNetBackbone):
             return self.encoder(x)
         else:
             raise ValueError("Unknown encoder type")
@@ -389,6 +415,36 @@ class PerturbationContrastiveModule(pl.LightningModule):
         embedding = self.projection_head(features)
         return embedding
 
+    @torch.no_grad()
+    def _dequeue_and_enqueue(self, embeddings: torch.Tensor, labels: torch.Tensor):
+        """
+        Updates the queue with the current embeddings and labels, marking the updated entries as valid.
+        Handles wrap-around if the current batch doesn't fit at the end of the queue.
+        """
+        batch_size = embeddings.shape[0]
+        device = embeddings.device
+        ptr = int(self.queue_ptr)
+
+        if ptr + batch_size > self.queue_size:
+            # Calculate how many entries we can fill until the end of the queue.
+            first_part = self.queue_size - ptr
+            second_part = batch_size - first_part
+
+            self.queue_feats[ptr:] = embeddings[:first_part].to(device)
+            self.queue_labels[ptr:] = labels[:first_part].to(device)
+            self.queue_mask[ptr:] = True  # mark these entries as valid
+
+            self.queue_feats[:second_part] = embeddings[first_part:].to(device)
+            self.queue_labels[:second_part] = labels[first_part:].to(device)
+            self.queue_mask[:second_part] = True
+        else:
+            self.queue_feats[ptr : ptr + batch_size] = embeddings.to(device)
+            self.queue_labels[ptr : ptr + batch_size] = labels.to(device)
+            self.queue_mask[ptr : ptr + batch_size] = True
+
+        # Update pointer modulo queue_size.
+        self.queue_ptr = (ptr + batch_size) % self.queue_size
+
     def training_step(self, batch: Tuple[torch.Tensor, torch.Tensor], batch_idx: int):
         """
         Training step for contrastive learning.
@@ -397,12 +453,63 @@ class PerturbationContrastiveModule(pl.LightningModule):
         Images with the same perturbation (same label) are treated as positives.
         """
         x, y = batch  # x: [B, 6, H, W], y: [B]
-        # print(y)
         # Compute embeddings from the encoder + projection head
         embeddings = self.forward(x)  # [B, D]
 
-        # Compute supervised contrastive loss
-        loss = self.criterion(embeddings, y)
+        if self.moco:
+            # Compute MoCo loss using the current batch and the queue
+            loss, positives_sum, avg_intra_sim, avg_inter_sim = self.criterion(
+                embeddings, y, self.queue_feats, self.queue_labels, self.queue_mask
+            )
+            self._dequeue_and_enqueue(embeddings.detach().clone(), y)
+
+            if (self.queue_mask.sum() == self.queue_size) and batch_idx % 16 == 0:
+                # Log the positives
+                self.log(
+                    "min_nof_positives",
+                    positives_sum.min(),
+                    on_step=True,
+                    on_epoch=False,
+                    prog_bar=False,
+                    sync_dist=True,
+                )
+                self.log(
+                    "max_nof_positives",
+                    positives_sum.max(),
+                    on_step=True,
+                    on_epoch=False,
+                    prog_bar=False,
+                    sync_dist=True,
+                )
+                self.log(
+                    "avg_intra_sim",
+                    avg_intra_sim,
+                    on_step=True,
+                    on_epoch=False,
+                    prog_bar=False,
+                    sync_dist=True,
+                )
+                self.log(
+                    "avg_inter_sim",
+                    avg_inter_sim,
+                    on_step=True,
+                    on_epoch=False,
+                    prog_bar=False,
+                    sync_dist=True,
+                )
+
+                plot_queue_umap(
+                    self.queue_feats.detach().cpu().numpy(),
+                    self.queue_labels.detach().cpu().numpy(),
+                    self.num_classes,
+                    self.global_step,
+                    self.log,
+                    pick=10,
+                )
+
+        else:
+            # Compute supervised contrastive loss within batch
+            loss, _, _, _ = self.criterion(embeddings, y)
 
         self.log(
             "train_loss",
@@ -413,7 +520,7 @@ class PerturbationContrastiveModule(pl.LightningModule):
             sync_dist=True,
         )
         return loss
-    
+
     def validation_step(self, batch: Tuple[torch.Tensor, torch.Tensor], batch_idx: int):
         """
         Validation step for contrastive learning.
@@ -426,8 +533,14 @@ class PerturbationContrastiveModule(pl.LightningModule):
         # Compute embeddings from the encoder + projection head
         embeddings = self.forward(x)  # [B, D]
 
-        # Compute supervised contrastive loss
-        loss = self.criterion(embeddings, y)
+        if self.moco:
+            # Compute MoCo loss using the current batch and the queue
+            loss, _, _, _ = self.criterion(
+                embeddings, y, self.queue_feats, self.queue_labels, self.queue_mask
+            )
+        else:
+            # Compute supervised contrastive loss within batch
+            loss, _, _, _ = self.criterion(embeddings, y)
 
         self.log(
             "val_loss",
@@ -450,9 +563,14 @@ class PerturbationContrastiveModule(pl.LightningModule):
 
         # Compute embeddings from the encoder + projection head
         embeddings = self.forward(x)  # [B, D]
-
-        # Compute supervised contrastive loss
-        loss = self.criterion(embeddings, y)
+        if self.moco:
+            # Compute MoCo loss using the current batch and the queue
+            loss, _, _, _ = self.criterion(
+                embeddings, y, self.queue_feats, self.queue_labels, self.queue_mask
+            )
+        else:
+            # Compute supervised contrastive loss within batch
+            loss, _, _, _ = self.criterion(embeddings, y)
 
         self.log(
             "test_loss",
@@ -514,7 +632,7 @@ class PerturbationContrastiveModule(pl.LightningModule):
             "optimizer": optimizer,
             "lr_scheduler": {"scheduler": scheduler, "interval": "epoch"},
         }
-    
+
     def on_before_optimizer_step(self, optimizer: torch.optim.Optimizer):
         # for name, param in self.named_parameters():
         #     if param.requires_grad and param.grad is None:
@@ -533,7 +651,6 @@ class PerturbationContrastiveModule(pl.LightningModule):
             prog_bar=True,
             sync_dist=True,
         )
-        
 
     def _get_encoder_output_dim(self, img_size: tuple) -> int:
         """

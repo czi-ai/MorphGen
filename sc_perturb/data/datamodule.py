@@ -26,6 +26,7 @@ def get_loader(
     split: str,
     batch_size: int,
     train_contrastive: bool,
+    moco: bool,
     num_workers: int,
     shuffle: bool,
 ) -> DataLoader:
@@ -44,8 +45,8 @@ def get_loader(
         reduce_channels=reduce_channels,
         split=split,
     )
-    
-    if train_contrastive:
+
+    if train_contrastive and not moco:
         num_positives = 4
         num_classes_per_batch = batch_size // num_positives
         sampler = ClassBalancedBatchSampler(
@@ -80,6 +81,7 @@ class CellDataModule:
         self.normalize = args.normalize
         self.resize = args.resize
         self.train_contrastive = args.train_contrastive
+        self.moco = args.moco
         self.reduce_channels = args.reduce_channels
         # Read metadata
         self.metadata = pd.read_csv(self.metadata_file)
@@ -266,6 +268,7 @@ class CellDataModule:
             split="train",
             batch_size=self.batch_size,
             train_contrastive=self.train_contrastive,
+            moco=self.moco,
             num_workers=self.num_workers,
             shuffle=True,
         )
@@ -290,6 +293,7 @@ class CellDataModule:
             split="val",
             batch_size=self.batch_size,
             train_contrastive=self.train_contrastive,
+            moco=self.moco,
             num_workers=self.num_workers,
             shuffle=False,
         )
@@ -314,6 +318,7 @@ class CellDataModule:
             split="test",
             batch_size=self.batch_size,
             train_contrastive=self.train_contrastive,
+            moco=self.moco,
             num_workers=self.num_workers,
             shuffle=False,
         )

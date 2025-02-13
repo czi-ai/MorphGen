@@ -27,7 +27,10 @@ num_workers: 2
 reduce_channels: True
 
 # train strategy
-train_contrastive: False
+train_contrastive: True
+moco: True
+
+
 model: Null
 
 augment: True
@@ -56,12 +59,12 @@ clf_model:
 
 cont_model:
   num_classes: Null
-  encoder_type: "openphenom" # openphenom, channel_agnostic_vit, vit, mae, resnet50, or from_scratch
+  encoder_type: "vit" # openphenom, channel_agnostic_vit, vit, mae, resnet50, or from_scratch
   optimizer_type: "adamw" # adamw, sgd, or lion
   img_size: [512, 512]
   warmup_epochs: 20
-  max_lr: 1e-2
-  min_lr: 1e-3
+  max_lr: 1e-3
+  min_lr: 1e-4
   num_epochs: 200
   weight_decay: 5e-4
   betas: [0.9, 0.95]
@@ -69,7 +72,7 @@ cont_model:
   eps: 1e-8
   freeze_encoder: False
   temperature: 0.07
-  clip_grad_norm: 1e6 # no grad clipping
+  clip_grad_norm: 1.0 # no grad clipping
   reduce_channels: True
-
-
+  moco: True
+  queue_size: 16384

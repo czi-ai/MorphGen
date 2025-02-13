@@ -1,33 +1,64 @@
 import numpy as np
+import matplotlib.pyplot as plt
+import umap
+
+
+def plot_queue_umap(queue_feats, queue_labels, num_classes, counter, logger, pick=10):
+    """
+    Plot the UMAP of the queue features
+
+    Parameters
+    ----------
+    queue_feats : np.ndarray
+        The queue features
+    queue_labels : np.ndarray
+        The queue labels
+    num_classes : int
+        The number of classes
+    counter: int
+        The counter for the plot
+    logger: wandb.Logger
+    pick: int
+        The number of classes to pick
+
+    Returns
+    -------
+    None
+    """
+
+    # pick randomly num_classes
+    idx = np.random.choice(num_classes, pick, replace=False)
+    queue_feats = np.concatenate([queue_feats[queue_labels == i] for i in idx], axis=0)
+    queue_labels = np.concatenate(
+        [queue_labels[queue_labels == i] for i in idx], axis=0
+    )
+    reducer = umap.UMAP()
+    embedding = reducer.fit_transform(queue_feats)
+    plt.figure(figsize=(12, 10))
+    for i in idx:
+        mask = queue_labels == i
+        plt.scatter(embedding[mask, 0], embedding[mask, 1], label=str(i))
+    plt.legend()
+    plt.title(f"Queue UMAP at Step {counter}")
+
+    save_path = f"./plots/queue_umap_{counter}.png"
+    plt.savefig(save_path)
+    plt.close()  # Close the figure to free memory
+
+    # Log the saved image
+    logger.log({"queue_umap": save_path})
 
 
 DEFAULT_CHANNELS = (0, 1, 2, 3, 4, 5)
 RGB_MAP = {
-    0: {
-        'rgb': np.array([19, 0, 249]),
-        'range': [0, 51]
-    },
-    1: {
-        'rgb': np.array([42, 255, 31]),
-        'range': [0, 107]
-    },
-    2: {
-        'rgb': np.array([255, 0, 25]),
-        'range': [0, 64]
-    },
-    3: {
-        'rgb': np.array([45, 255, 252]),
-        'range': [0, 191]
-    },
-    4: {
-        'rgb': np.array([250, 0, 253]),
-        'range': [0, 89]
-    },
-    5: {
-        'rgb': np.array([254, 255, 40]),
-        'range': [0, 191]
-    }
+    0: {"rgb": np.array([19, 0, 249]), "range": [0, 51]},
+    1: {"rgb": np.array([42, 255, 31]), "range": [0, 107]},
+    2: {"rgb": np.array([255, 0, 25]), "range": [0, 64]},
+    3: {"rgb": np.array([45, 255, 252]), "range": [0, 191]},
+    4: {"rgb": np.array([250, 0, 253]), "range": [0, 89]},
+    5: {"rgb": np.array([254, 255, 40]), "range": [0, 191]},
 }
+
 
 def convert_tensor_to_rgb(t, channels=DEFAULT_CHANNELS, vmax=255, rgb_map=RGB_MAP):
     """
@@ -52,20 +83,22 @@ def convert_tensor_to_rgb(t, channels=DEFAULT_CHANNELS, vmax=255, rgb_map=RGB_MA
     """
     colored_channels = []
     for i, channel in enumerate(channels):
-        x = (t[:, :, i] / vmax) / \
-            ((rgb_map[channel]['range'][1] - rgb_map[channel]['range'][0]) / 255) + \
-            rgb_map[channel]['range'][0] / 255
-        x = np.where(x > 1., 1., x)
+        x = (t[:, :, i] / vmax) / (
+            (rgb_map[channel]["range"][1] - rgb_map[channel]["range"][0]) / 255
+        ) + rgb_map[channel]["range"][0] / 255
+        x = np.where(x > 1.0, 1.0, x)
         x_rgb = np.array(
-            np.outer(x, rgb_map[channel]['rgb']).reshape(512, 512, 3),
-            dtype=int)
+            np.outer(x, rgb_map[channel]["rgb"]).reshape(512, 512, 3), dtype=int
+        )
         colored_channels.append(x_rgb)
     im = np.array(np.array(colored_channels).sum(axis=0), dtype=int)
     im = np.where(im > 255, 255, im)
     return im
 
 
-def vectorized_convert_tensor_to_rgb(t, channels=DEFAULT_CHANNELS, vmax=255, rgb_map=RGB_MAP):
+def vectorized_convert_tensor_to_rgb(
+    t, channels=DEFAULT_CHANNELS, vmax=255, rgb_map=RGB_MAP
+):
     """
     Vectorized conversion and returns the image data as RGB image
 
@@ -89,32 +122,43 @@ def vectorized_convert_tensor_to_rgb(t, channels=DEFAULT_CHANNELS, vmax=255, rgb
     B, C, H, W = t.shape
     n_channels = len(channels)
     t_selected = t[:, channels, :, :]
-    factors = np.array([((rgb_map[channel]['range'][1] - rgb_map[channel]['range'][0]) / 255) for channel in channels])
-    offsets = np.array([rgb_map[channel]['range'][0] / 255 for channel in channels])
+    factors = np.array(
+        [
+            ((rgb_map[channel]["range"][1] - rgb_map[channel]["range"][0]) / 255)
+            for channel in channels
+        ]
+    )
+    offsets = np.array([rgb_map[channel]["range"][0] / 255 for channel in channels])
     factors = factors.reshape(1, n_channels, 1, 1)
     offsets = offsets.reshape(1, n_channels, 1, 1)
-    rgb_map_channels = np.array([rgb_map[channel]['rgb'] for channel in channels])
+    rgb_map_channels = np.array([rgb_map[channel]["rgb"] for channel in channels])
     x = (t_selected / vmax) / factors + offsets
-    x = np.where(x > 1., 1., x)
-    x_rgb = np.array(
-        np.einsum('bchw,cp->bcphw', x, rgb_map_channels),
-        dtype=int)
+    x = np.where(x > 1.0, 1.0, x)
+    x_rgb = np.array(np.einsum("bchw,cp->bcphw", x, rgb_map_channels), dtype=int)
     im = np.array(x_rgb.sum(axis=1), dtype=int)
     im = np.where(im > 255, 255, im)
     return im
 
 
-
 if __name__ == "__main__":
-    sample = np.random.randint(low=0, high=255, size=16*6*512*512).reshape(6, 16, 512, 512)
+    # sample = np.random.randint(low=0, high=255, size=16 * 6 * 512 * 512).reshape(
+    #     6, 16, 512, 512
+    # )
 
-    # test the functions if they return the same result
-    im_res = []
-    sample_weird = sample.transpose(0, 2, 3, 1)
-    for img in sample_weird:
-        im_res.append(convert_tensor_to_rgb(img))
-    im = np.array(im_res)
-    im = np.transpose(im, (0, 3, 1, 2))
-    im_vec = vectorized_convert_tensor_to_rgb(sample)
-    assert np.allclose(im, im_vec), "The two functions do not return the same result."
-    print("The two functions return the same result.")
+    # # test the functions if they return the same result
+    # im_res = []
+    # sample_weird = sample.transpose(0, 2, 3, 1)
+    # for img in sample_weird:
+    #     im_res.append(convert_tensor_to_rgb(img))
+    # im = np.array(im_res)
+    # im = np.transpose(im, (0, 3, 1, 2))
+    # im_vec = vectorized_convert_tensor_to_rgb(sample)
+    # assert np.allclose(im, im_vec), "The two functions do not return the same result."
+    # print("The two functions return the same result.")
+    queue_feats = np.random.randn(64, 512)
+    queue_labels = np.random.randint(0, 15, (64,))
+    num_classes = 15
+    counter = 0
+    logger = None
+
+    plot_queue_umap(queue_feats, queue_labels, num_classes, counter, logger, pick=10)
