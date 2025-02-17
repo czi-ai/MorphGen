@@ -2,6 +2,7 @@ import numpy as np
 import matplotlib.pyplot as plt
 import umap
 import wandb
+from sklearn.linear_model import LogisticRegression
 
 
 def plot_queue_umap(queue_feats, queue_labels, num_classes, counter, logger, pick=10):
@@ -55,6 +56,14 @@ def plot_queue_umap(queue_feats, queue_labels, num_classes, counter, logger, pic
 
     # Close the figure to free up memory.
     plt.close(fig)
+
+    # create a a logistic regression on queue feats
+    reg = LogisticRegression(max_iter=1000)
+    reg.fit(queue_feats, queue_labels)
+    # calculate the accuracy
+    accuracy = reg.score(queue_feats, queue_labels)
+    # log
+    logger.experiment.log({"contrastive feats accuracy": accuracy})
 
 
 DEFAULT_CHANNELS = (0, 1, 2, 3, 4, 5)

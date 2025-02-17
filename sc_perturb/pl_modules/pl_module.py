@@ -463,7 +463,7 @@ class PerturbationContrastiveModule(pl.LightningModule):
             )
             self._dequeue_and_enqueue(embeddings.detach().clone(), y)
 
-            if (self.queue_mask.sum() == self.queue_size) and batch_idx % 16 == 0:
+            if (self.queue_mask.sum() == self.queue_size) and batch_idx % 128 == 0:
                 plot_queue_umap(
                     self.queue_feats.detach().cpu().numpy(),
                     self.queue_labels.detach().cpu().numpy(),

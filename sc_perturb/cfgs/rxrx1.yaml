@@ -19,12 +19,12 @@ embedding_folder: embeddings
 # DATA HANDLEMENT
 seed: 1337
 holdout_ratio: 0.2
-batch_size: 256
+batch_size: 32
 effective_batch_size: 2048
 save_numpy: True
 save_parquet: True
 num_workers: 2
-reduce_channels: True
+reduce_channels: False
 
 # train strategy
 train_contrastive: True
@@ -35,7 +35,7 @@ model: Null
 
 augment: True
 normalize: True
-resize: [224, 224]
+resize: [512, 512]
 img_size: [512, 512]
 
 clf_model:
@@ -59,20 +59,20 @@ clf_model:
 
 cont_model:
   num_classes: Null
-  encoder_type: "vit" # openphenom, channel_agnostic_vit, vit, mae, resnet50, or from_scratch
+  encoder_type: "openphenom" # openphenom, channel_agnostic_vit, vit, mae, resnet50, or from_scratch
   optimizer_type: "adamw" # adamw, sgd, or lion
   img_size: [512, 512]
   warmup_epochs: 20
-  max_lr: 1e-3
-  min_lr: 1e-4
+  max_lr: 3e-4
+  min_lr: 5e-4
   num_epochs: 200
-  weight_decay: 5e-4
+  weight_decay: 1e-2
   betas: [0.9, 0.95]
   projection_dim: 512
   eps: 1e-8
   freeze_encoder: False
-  temperature: 0.07
+  temperature: 0.2
   clip_grad_norm: 1.0 # no grad clipping
-  reduce_channels: True
+  reduce_channels: False
   moco: True
   queue_size: 16384
