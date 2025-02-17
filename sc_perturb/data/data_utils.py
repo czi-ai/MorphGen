@@ -44,7 +44,8 @@ def plot_queue_umap(queue_feats, queue_labels, num_classes, counter, logger, pic
     for i in idx:
         mask = selected_labels == i
         ax.scatter(embedding[mask, 0], embedding[mask, 1], label=str(i))
-    ax.legend()
+
+    ax.legend(loc="lower right")
     ax.set_title(f"Queue UMAP at Step {counter}")
 
     # Save the figure locally (optional).

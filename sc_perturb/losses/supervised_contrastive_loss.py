@@ -1,7 +1,7 @@
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
-from typing import Optional
+from typing import Optional, Tuple
 
 
 class SupervisedContrastiveLoss(nn.Module):
@@ -28,6 +28,7 @@ class SupervisedContrastiveLoss(nn.Module):
         """
         Args:
             temperature (float): A scaling factor for the cosine similarities.
+            moco (bool): If True, compute the loss between current features and a queue of embeddings.
         """
         super(SupervisedContrastiveLoss, self).__init__()
         self.temperature = temperature
@@ -40,8 +41,20 @@ class SupervisedContrastiveLoss(nn.Module):
         labels1: torch.Tensor,
         labels2: torch.Tensor,
         remove_self: bool,
-    ):
-        # --- Compute average intra and inter-class similarities ---
+    ) -> Tuple[torch.Tensor, torch.Tensor]:
+        """
+        Compute the average intra-class and inter-class similarities between two sets of embeddings.
+
+        Args:
+            features1 (torch.Tensor): Normalized embeddings of shape [N, dim].
+            features2 (torch.Tensor): Normalized embeddings of shape [M, dim].
+            labels1 (torch.Tensor): Labels for features1, shape [N].
+            labels2 (torch.Tensor): Labels for features2, shape [M].
+            remove_self (bool): If True, remove self-similarity (diagonal) from the inter-class similarities.
+
+        Returns:
+            Tuple[torch.Tensor, torch.Tensor]: The average intra-class and inter-class similarities.
+        """
         # Recompute cosine similarities without temperature scaling.
         cos_sim = torch.matmul(
             features1, features2.T
@@ -74,7 +87,7 @@ class SupervisedContrastiveLoss(nn.Module):
         features2: torch.Tensor,
         labels2: torch.Tensor,
         remove_self: bool,
-    ):
+    ) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
         """
         Helper function to compute the supervised contrastive loss between two sets of embeddings.
 
@@ -141,7 +154,7 @@ class SupervisedContrastiveLoss(nn.Module):
         queue_feats: Optional[torch.Tensor] = None,
         queue_labels: Optional[torch.Tensor] = None,
         queue_mask: Optional[torch.Tensor] = None,
-    ) -> torch.Tensor:
+    ) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
         """
         Compute the supervised contrastive loss. Depending on self.moco, the loss is computed
         either within the current batch or between current features and a queue of embeddings.
@@ -158,7 +171,8 @@ class SupervisedContrastiveLoss(nn.Module):
             queue_mask (Optional[torch.Tensor]): Boolean mask for the queue embeddings of shape [queue_size].
 
         Returns:
-            torch.Tensor: The computed supervised contrastive loss (a scalar).
+            Tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]: The computed loss, sum of positive pairs,
+            average intra-class similarity, and average inter-class similarity.
         """
 
         if self.moco:
