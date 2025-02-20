@@ -8,8 +8,18 @@ from pl_modules.pl_module import MoleculeClassifier, PerturbationContrastiveModu
 from pytorch_lightning import seed_everything
 from pytorch_lightning.callbacks import LearningRateMonitor, ModelCheckpoint
 from pytorch_lightning.loggers import WandbLogger
+import os
+import glob
+
 
 # from pytorch_lightning.profilers import PyTorchProfiler
+def include_fn(path):
+    # Exclude directories like "wandb_logs" or "hydra_outputs"
+    for excluded in ["wandb_logs", "outputs"]:
+        if excluded in path:
+            return False
+    # Include only .py and .yaml files
+    return path.endswith(".py") or path.endswith(".yaml")
 
 
 def create_model(args, img_size, num_classes):
@@ -27,8 +37,37 @@ def create_model(args, img_size, num_classes):
     return config, model_cls(config)
 
 
+def get_best_checkpoint(ckpt_dir: str):
+    """
+    Searches for checkpoint files in `ckpt_dir` and returns the path
+    corresponding to the lowest validation loss based on the filename format:
+    "{epoch:02d}-{val_loss:.2f}.ckpt"
+    """
+    ckpts = glob.glob(os.path.join(ckpt_dir, "*.ckpt"))
+    if not ckpts:
+        return None
+
+    best_ckpt = None
+    best_loss = float("inf")
+    for ckpt in ckpts:
+        base = os.path.basename(ckpt)
+        try:
+            # Expecting filename like "05-0.23.ckpt"
+            loss_str = base.split("-")[1].replace(".ckpt", "")
+            val_loss = float(loss_str)
+        except Exception as e:
+            print(f"Error parsing checkpoint {ckpt}: {e}")
+            continue
+
+        if val_loss < best_loss:
+            best_loss = val_loss
+            best_ckpt = ckpt
+    return best_ckpt
+
+
 @hydra.main(config_path="./cfgs/", config_name="rxrx1.yaml", version_base="1.2")
 def main(config: DictConfig):
+
     args = config
 
     seed_everything(args.seed)
@@ -60,17 +99,35 @@ def main(config: DictConfig):
         save_dir=config.wandb.save_dir,
         mode=config.wandb.mode,
     )
-
+    # Log the relevant files
+    logger.experiment.log_code(root=".", include_fn=include_fn)
     # Callbacks
     lr_monitor = LearningRateMonitor(logging_interval="step")
-
-    # Define the checkpoint callback to monitor validation loss
-    checkpoint_callback = ModelCheckpoint(
-        monitor="val_loss",  # Metric to monitor
-        mode="min",  # Save the model with the minimum validation loss
-        filename="{epoch:02d}-{val_loss:.2f}",  # Naming convention for saved checkpoints
-        save_top_k=1,  # Save only the best model
+    # Build a checkpoint folder name using key hyperparameters.
+    ckpt_dir = os.path.join(
+        "./checkpoints",
+        f"{args.model.encoder_type}_maxlr_{args.model.max_lr}_minlr_{args.model.min_lr}_reduce_{args.model.reduce_channels}_temp_{args.model.temperature}_moco_{args.model.moco}",
     )
+    os.makedirs(ckpt_dir, exist_ok=True)
+
+    checkpoint_callback = ModelCheckpoint(
+        dirpath=ckpt_dir,  # save checkpoints in our folder
+        monitor="val_loss",  # monitor validation loss
+        mode="min",  # lower is better
+        filename="{epoch:02d}-{val_loss:.2f}",
+        save_top_k=1,  # keep only the best checkpoint
+    )
+
+    # If continue_checkpoint flag is True, search for the best checkpoint.
+    ckpt_path = None
+    if args.continue_checkpoint:
+        ckpt_path = get_best_checkpoint(ckpt_dir)
+        if ckpt_path:
+            print(f"Resuming training from checkpoint: {ckpt_path}")
+        else:
+            print(
+                "continue_checkpoint is True but no checkpoint was found; starting fresh."
+            )
 
     # Define the PyTorch Profiler
     # pytorch_profiler = PyTorchProfiler(
@@ -102,7 +159,7 @@ def main(config: DictConfig):
     # lr_finder(model, train_loader, val_loader, trainer)
 
     # Train the model
-    trainer.fit(model, train_loader, val_loader)
+    trainer.fit(model, train_loader, val_loader, ckpt_path=ckpt_path)
     # trainer.fit(model, train_loader)
 
     # Test the model

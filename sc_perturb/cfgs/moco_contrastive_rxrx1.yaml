@@ -26,6 +26,9 @@ save_parquet: True
 num_workers: 2
 reduce_channels: False
 
+# CHECKPOINT
+continue_checkpoint: True
+
 # train strategy
 train_contrastive: True
 moco: True
@@ -76,3 +79,4 @@ cont_model:
   reduce_channels: False
   moco: True
   queue_size: 16384
+  cross_entropy_warmup: True
