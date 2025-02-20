@@ -40,8 +40,8 @@ def create_model(args, img_size, num_classes):
 def get_best_checkpoint(ckpt_dir: str):
     """
     Searches for checkpoint files in `ckpt_dir` and returns the path
-    corresponding to the lowest validation loss based on the filename format:
-    "{epoch:02d}-{val_loss:.2f}.ckpt"
+    corresponding to the lowest validation loss based on the filename format.
+    It supports filenames such as "epoch=00-val_loss=0.02.ckpt" or "05-0.23.ckpt".
     """
     ckpts = glob.glob(os.path.join(ckpt_dir, "*.ckpt"))
     if not ckpts:
@@ -52,8 +52,13 @@ def get_best_checkpoint(ckpt_dir: str):
     for ckpt in ckpts:
         base = os.path.basename(ckpt)
         try:
-            # Expecting filename like "05-0.23.ckpt"
-            loss_str = base.split("-")[1].replace(".ckpt", "")
+            parts = base.split("-")
+            if len(parts) < 2:
+                continue
+            loss_str = parts[1].replace(".ckpt", "")
+            # If the loss_str contains "=", extract the part after "=".
+            if "=" in loss_str:
+                loss_str = loss_str.split("=")[1]
             val_loss = float(loss_str)
         except Exception as e:
             print(f"Error parsing checkpoint {ckpt}: {e}")
@@ -106,7 +111,7 @@ def main(config: DictConfig):
     # Build a checkpoint folder name using key hyperparameters.
     ckpt_dir = os.path.join(
         "./checkpoints",
-        f"{args.model.encoder_type}_maxlr_{args.model.max_lr}_minlr_{args.model.min_lr}_reduce_{args.model.reduce_channels}_temp_{args.model.temperature}_moco_{args.model.moco}",
+        f"{args.model.encoder_type}_maxlr_{args.model.max_lr}_minlr_{args.model.min_lr}_reduce_chnnls_{args.model.reduce_channels}_temperature_{args.model.temperature}_moco_{args.model.moco}_contrastive_warmup_{args.model.cross_entropy_warmup}",
     )
     os.makedirs(ckpt_dir, exist_ok=True)
 
