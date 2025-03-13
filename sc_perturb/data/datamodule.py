@@ -33,7 +33,7 @@ def get_loader(
     dataloader_kwargs = {
         "num_workers": num_workers,
         "pin_memory": True,
-        "persistent_workers": True,
+        "persistent_workers": True if num_workers > 0 else False,
     }
     dataset = CellDataset(
         metadata,

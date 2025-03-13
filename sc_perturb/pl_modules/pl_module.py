@@ -461,7 +461,7 @@ class PerturbationContrastiveModule(pl.LightningModule):
                 embeddings, y, self.queue_feats, self.queue_labels, self.queue_mask
             )
             self._dequeue_and_enqueue(embeddings.detach().clone(), y)
-            if (self.queue_mask.sum() == self.queue_size) and batch_idx % 128 == 0:
+            if (self.queue_mask.sum() == self.queue_size) and batch_idx % 1000 == 0:
                 plot_queue_umap(
                     self.queue_feats.detach().cpu().numpy(),
                     self.queue_labels.detach().cpu().numpy(),
@@ -486,7 +486,6 @@ class PerturbationContrastiveModule(pl.LightningModule):
     def training_step(self, batch: Tuple[torch.Tensor, torch.Tensor], batch_idx: int):
         x, y = batch
         embeddings = self.forward(x)
-
         if (
             self.cross_entropy_warmup
             and self.current_epoch < self.hparams.args.warmup_epochs

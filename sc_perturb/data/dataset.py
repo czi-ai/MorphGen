@@ -10,7 +10,8 @@ from torch.utils.data import Dataset
 from torchvision import transforms as T
 from torchvision.transforms import functional as TF
 
-from data.data_utils import vectorized_convert_tensor_to_rgb
+from data.data_utils import vectorized_convert_tensor_to_rgb, to_rgb
+
 
 class RandomExactRotation:
     def __init__(self, angles, p=0.5):
@@ -32,6 +33,7 @@ class CustomTransform:
         augment: Optional[bool] = False,
         normalize: Optional[bool] = False,
         img_size: Optional[Tuple[int, int]] = (512, 512),
+        reduce_channels: Optional[bool] = False,
     ):
         """Initialize the CustomTransform instance.
 
@@ -43,6 +45,7 @@ class CustomTransform:
         self.augment = augment
         self.normalize = normalize
         self.resize_shape = img_size
+        self.reduce_channels = reduce_channels
 
     def self_standardize(self, X: torch.Tensor) -> torch.Tensor:
         """Apply channel-wise self-standardization to the input image.
@@ -89,7 +92,8 @@ class CustomTransform:
 
         # Apply resizing and augmentations (if any)
         X = transform(X)
-        X /= 255.0  # Normalize to [0, 1] range
+        if not self.reduce_channels:
+            X /= 255.0  # Normalize to [0, 1] range
         # Perform self-standardization
         if self.normalize:
             X = self.self_standardize(X)
@@ -113,6 +117,17 @@ class CellDataset(Dataset):
         self.metadata = metadata
         self.image_paths = metadata["image_paths"].values
         self.sirna_ids = metadata["sirna_id"].values
+        self.cell_types = metadata["cell_type"].values
+        # convert cell_types to labels
+        self.cell_type_to_label = {
+            "HEPG2": 0,
+            "HUVEC": 1,
+            "RPE": 2,
+            "U2OS": 3,
+        }
+        self.cell_types = [
+            self.cell_type_to_label[cell_type] for cell_type in self.cell_types
+        ]
         self.use_numpy = use_numpy
         self.use_parquet = use_parquet
         self.img_size = img_size
@@ -120,7 +135,6 @@ class CellDataset(Dataset):
         self.normalize = normalize
         self.resize = resize
         self.reduce_channels = reduce_channels
-
 
         if use_numpy:
             self.numpy_paths = metadata["numpy_path"].values
@@ -134,11 +148,17 @@ class CellDataset(Dataset):
         # ])
         if split == "train":
             self.transform = CustomTransform(
-                augment=augment, normalize=normalize, img_size=self.resize
+                augment=augment,
+                normalize=normalize,
+                img_size=self.resize,
+                reduce_channels=reduce_channels,
             )
         else:
             self.transform = CustomTransform(
-                augment=False, normalize=normalize, img_size=self.resize
+                augment=False,
+                normalize=normalize,
+                img_size=self.resize,
+                reduce_channels=reduce_channels,
             )
 
     def __len__(self) -> int:
@@ -165,9 +185,16 @@ class CellDataset(Dataset):
                 image = Image.open(image_path)
                 images.append(np.array(image))
             sample = np.stack(images, axis=0)  # Shape (6, H, W)
-        if self.reduce_channels:
-            sample = vectorized_convert_tensor_to_rgb(sample.reshape(1, *sample.shape))[0]
         sample = torch.from_numpy(sample).float()
+        if self.reduce_channels:
+            sample = to_rgb(sample.unsqueeze(0))[0]
+        # sample = torch.from_numpy(sample).float()
         sample = self.transform(sample)
         y = torch.tensor(self.sirna_ids[idx], dtype=torch.long)
-        return sample, y
+        cell_type = torch.tensor(self.cell_types[idx], dtype=torch.long)
+        sample_dict = {
+            "image": sample,
+            "sirna_id": y,
+            "cell_type": cell_type,
+        }
+        return sample, y  # , cell_type

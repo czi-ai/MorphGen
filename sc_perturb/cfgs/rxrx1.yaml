@@ -19,11 +19,11 @@ embedding_folder: embeddings
 # DATA HANDLEMENT
 seed: 1337
 holdout_ratio: 0.2
-batch_size: 32
+batch_size: 128
 effective_batch_size: 2048
 save_numpy: True
 save_parquet: True
-num_workers: 2
+num_workers: 0
 reduce_channels: False
 
 # train strategy
@@ -33,8 +33,8 @@ moco: True
 
 model: Null
 
-augment: True
-normalize: True
+augment: False
+normalize: False
 resize: [512, 512]
 img_size: [512, 512]
 
@@ -55,7 +55,7 @@ clf_model:
   linear_classifier: True
   freeze_encoder: False
   clip_grad_norm: 1e6 # no grad clipping
-  reduce_channels: True
+  reduce_channels: False
 
 cont_model:
   num_classes: Null

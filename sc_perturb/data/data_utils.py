@@ -2,10 +2,13 @@ import numpy as np
 import matplotlib.pyplot as plt
 import umap
 import wandb
-from sklearn.linear_model import LogisticRegression
+import torch
+from sklearn.linear_model import LogisticRegression, SGDClassifier
 
 
-def plot_queue_umap(queue_feats, queue_labels, num_classes, counter, logger, pick=10):
+def plot_queue_umap(
+    queue_feats, queue_labels, num_classes, counter, logger, pick=10, subsample=5000
+):
     """
     Plot the UMAP of the queue features.
 
@@ -24,6 +27,9 @@ def plot_queue_umap(queue_feats, queue_labels, num_classes, counter, logger, pic
     pick : int
         The number of classes to pick.
     """
+    # Only run on the main process in distributed mode.
+    if torch.distributed.is_initialized() and torch.distributed.get_rank() != 0:
+        return
     # Randomly pick `pick` classes out of the available ones.
     idx = np.random.choice(num_classes, pick, replace=False)
 
@@ -36,7 +42,7 @@ def plot_queue_umap(queue_feats, queue_labels, num_classes, counter, logger, pic
     )
 
     # Apply UMAP to reduce dimensionality.
-    reducer = umap.UMAP()
+    reducer = umap.UMAP(n_jobs=-1)
     embedding = reducer.fit_transform(selected_feats)
 
     # Create a new figure.
@@ -59,10 +65,20 @@ def plot_queue_umap(queue_feats, queue_labels, num_classes, counter, logger, pic
     plt.close(fig)
 
     # create a a logistic regression on queue feats
-    reg = LogisticRegression(max_iter=1000)
-    reg.fit(queue_feats, queue_labels)
+    # clf = SGDClassifier(loss="log_loss", max_iter=5000, tol=1e-3, n_jobs=-1)
+    # clf.fit(queue_feats, queue_labels)
+    # accuracy = clf.score(queue_feats, queue_labels)
+    if queue_feats.shape[0] > subsample:
+        idx = np.random.choice(queue_feats.shape[0], subsample, replace=False)
+        sub_feats = queue_feats[idx]
+        sub_labels = queue_labels[idx]
+    else:
+        sub_feats = queue_feats
+        sub_labels = queue_labels
+    reg = LogisticRegression(max_iter=1000, n_jobs=-1)
+    reg.fit(sub_feats, sub_labels)
     # calculate the accuracy
-    accuracy = reg.score(queue_feats, queue_labels)
+    accuracy = reg.score(sub_feats, sub_labels)
     # log
     logger.experiment.log({"contrastive feats accuracy": accuracy})
 
@@ -78,9 +94,63 @@ RGB_MAP = {
 }
 
 
+def rescale_intensity(
+    arr: torch.Tensor, bounds=(0.5, 99.5), out_range=(0.0, 1.0)
+) -> torch.Tensor:
+    arr = arr.float() / 255
+    sample = arr.flatten()[::100]
+    percentiles = torch.quantile(
+        sample, torch.tensor([bounds[0] / 100.0, bounds[1] / 100.0])
+    )
+    arr = torch.clamp(arr, percentiles[0], percentiles[1])
+    arr = (arr - percentiles[0]) / (percentiles[1] - percentiles[0])
+    arr = arr * (out_range[1] - out_range[0]) + out_range[0]
+    return arr
+
+
+def to_rgb(img: torch.Tensor, dtype=torch.float32) -> torch.Tensor:  # type: ignore[no-untyped-def]
+    """Reference: https://github.com/recursionpharma/rxrx1-utils/blob/d34b2b0db0af1cb4fe357573bb8de76bd042b34f/rxrx/io.py#L61
+    Converts a typical photosynthetic image into RGB, assuming the 6-channel cellpaint standard.
+    NOTE: to run on CUDA, use the float16 dtype (default assumption); to run on CPU, requires float32.
+    """
+    num_channels_required = 6
+    b, num_channels, length, width = img.shape  # b x c x l x w
+    prepped_img = torch.zeros(
+        b, num_channels_required, length, width, dtype=img.dtype, device=img.device
+    )
+    if num_channels < num_channels_required:
+        prepped_img[:, :num_channels, :, :] += img
+    elif num_channels > num_channels_required:
+        prepped_img += img[:, :num_channels_required, :, :]
+    else:
+        prepped_img += img
+    # color mapping
+    red = [1, 0, 0]
+    green = [0, 1, 0]
+    blue = [0, 0, 1]
+    yellow = [1, 1, 0]
+    magenta = [1, 0, 1]
+    cyan = [0, 1, 1]
+    rgb_map = torch.tensor(
+        [blue, green, red, cyan, magenta, yellow],
+        dtype=dtype,
+        device=prepped_img.device,
+    )
+    rgb_img: torch.FloatTensor = (
+        torch.einsum(  # type: ignore[assignment]
+            "nchw,ct->nthw",
+            prepped_img.to(dtype=dtype),
+            rgb_map,
+        )
+        / 3.0
+    )
+    _max = rgb_img.max().item()
+    _min = rgb_img.min().item()
+    return rescale_intensity(rgb_img, bounds=(0.1, 99.9))
+
+
 def convert_tensor_to_rgb(t, channels=DEFAULT_CHANNELS, vmax=255, rgb_map=RGB_MAP):
     """
-    Reference: https://github.com/recursionpharma/rxrx1-utils/blob/d34b2b0db0af1cb4fe357573bb8de76bd042b34f/rxrx/io.py#L61
     Converts and returns the image data as RGB image
 
     Parameters

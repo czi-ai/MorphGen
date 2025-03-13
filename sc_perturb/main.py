@@ -71,6 +71,19 @@ def get_best_checkpoint(ckpt_dir: str):
     return best_ckpt
 
 
+def get_last_checkpoint(ckpt_dir: str):
+    """
+    Searches for checkpoint files matching the "last*.ckpt" pattern in `ckpt_dir`
+    and returns the most recently modified one.
+    """
+    ckpts = glob.glob(os.path.join(ckpt_dir, "last*.ckpt"))
+    if not ckpts:
+        return None
+    # Sort files by modification time (most recent first)
+    ckpts.sort(key=os.path.getmtime, reverse=True)
+    return ckpts[0]
+
+
 @hydra.main(config_path="./cfgs/", config_name="rxrx1.yaml", version_base="1.2")
 def main(config: DictConfig):
 
@@ -122,17 +135,19 @@ def main(config: DictConfig):
         mode="min",  # lower is better
         filename="{epoch:02d}-{val_loss:.2f}",
         save_top_k=1,  # keep only the best checkpoint
+        save_last=True,
     )
 
-    # If continue_checkpoint flag is True, search for the best checkpoint.
+    # If continue_checkpoint flag is True, continue from the last checkpoint.
     ckpt_path = None
     if args.continue_checkpoint:
-        ckpt_path = get_best_checkpoint(ckpt_dir)
+        # last_ckpt = os.path.join(ckpt_dir, "last.ckpt")
+        ckpt_path = get_last_checkpoint(ckpt_dir)  # last_ckpt
         if ckpt_path:
-            print(f"Resuming training from checkpoint: {ckpt_path}")
+            print(f"Resuming training from last checkpoint: {ckpt_path}")
         else:
             print(
-                "continue_checkpoint is True but no checkpoint was found; starting fresh."
+                "continue_checkpoint is True but no last checkpoint was found; starting fresh."
             )
 
     # Define the PyTorch Profiler
@@ -151,9 +166,10 @@ def main(config: DictConfig):
     trainer = pl.Trainer(
         max_epochs=args.model.num_epochs,
         accelerator="gpu",
-        # devices=1,
-        devices=torch.cuda.device_count(),
-        strategy="ddp",
+        devices=1,
+        # devices=torch.cuda.device_count(),
+        # strategy="ddp",
+        # strategy="ddp_find_unused_parameters_true",
         # use_distributed_sampler=False,
         accumulate_grad_batches=grad_accum_steps,
         logger=logger,
