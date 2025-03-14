@@ -210,110 +210,61 @@ class DisentangledDiffusionModule(pl.LightningModule):
         # Reshape to merge the patches back into full image dimensions.
         return img.reshape(B, self.channels, self.img_dim, self.img_dim)
 
-    def sample_and_plot(self, x: torch.Tensor) -> torch.Tensor:
+    def iterative_denoise_latent(
+        self,
+        current_latent: torch.Tensor,
+        encoder_hidden_states: torch.Tensor,
+        t_start: int,
+    ) -> torch.Tensor:
         """
-        Takes an input batch x, encodes it to a latent space, adds noise at the
-        highest timestep, and then denoises iteratively using the channel-wise U-Nets.
-        It decodes the latent to image space and plots the reconstruction.
+        Iteratively denoises the latent from timestep t_start down to 0,
+        conditioning on encoder_hidden_states and channel embeddings.
 
         Args:
-            x (torch.Tensor): Input tensor of shape (B, C, H, W).
-            plot_interval (int): Interval (in timesteps) at which to decode and plot.
+            current_latent (torch.Tensor):
+                Shape (B, CROPS, channels, PATCHES, D). The current noisy latent.
+            encoder_hidden_states (torch.Tensor):
+                Shape (B*crops, T, feature_dim). The disentangler embeddings for each timestep.
+            t_start (int):
+                The initial timestep index from which we start going down to 0.
+
+        Returns:
+            torch.Tensor:
+                The denoised latent of the same shape as `current_latent`.
         """
-        # Only run on the main process in distributed mode.
-        if torch.distributed.is_initialized() and torch.distributed.get_rank() != 0:
-            return
-        # Get input shape, channel-normalize and cropify
-        B = x.shape[0]
-        x_normed = self.instance_norm(x)
-        cropped_x = self.cropify(x_normed)
-
-        # Encode with MAE encoder (no masking)
-        latent, _, ind_restore = self.mae.encoder.forward_masked(cropped_x, 0.0)
-        # Reshape latent to (B, CROPS, channels * PATCHES + 1, feature_dim)
-        latent = latent.view(
-            B, self.crops, self.channels * self.patches + 1, self.feature_dim
-        )
-        # Drop the CLS token and reshape to (B, CROPS, channels, PATCHES, feature_dim)
-        latent = latent[:, :, 1:, :].view(
-            B, self.crops, self.channels, self.patches, self.feature_dim
-        )
-        N, CROPS, _, PATCHES, D = latent.shape
-
-        # Work on a copy to add noise and then denoise iteratively
-        current_latent = latent.clone()
-
-        # Determine patch grid dimensions (assumes PATCHES is a perfect square)
+        B, CROPS, num_channels, PATCHES, D = current_latent.shape
         patch_grid = int(math.sqrt(PATCHES))
+        device = current_latent.device
 
-        # Add initial noise at the maximum noise level (t_init)
-        t_init = self.num_timesteps - 1
-        for ch in range(self.channels):
-            # Reshape to grid format for the U-Net (merge batch and crop dims)
-            latent_ch = current_latent[:, :, ch, :, :].view(N * CROPS, PATCHES, D)
-            latent_ch = latent_ch.view(N * CROPS, patch_grid, patch_grid, D).permute(
-                0, 3, 1, 2
+        for t in reversed(range(t_start + 1)):
+            t_tensor = torch.full(
+                (B * CROPS,), t, device=device, dtype=torch.long, requires_grad=False
             )
-            # Sample noise and add using the noise scheduler
-            noise = torch.randn_like(latent_ch)
-            timesteps = torch.full(
-                (N * CROPS,), t_init, device=x.device, dtype=torch.long
-            )
-            noisy_latent_ch = self.noise_scheduler.add_noise(
-                latent_ch, noise, timesteps
-            )
-            # Reshape back to (N, CROPS, PATCHES, D)
-            noisy_latent_ch = noisy_latent_ch.permute(0, 2, 3, 1).reshape(
-                N, CROPS, PATCHES, D
-            )
-            current_latent[:, :, ch, :, :] = noisy_latent_ch
 
-        # Compute the encoder hidden states
-        encoder_hidden_states = self.disentangler(x)
-        # Repeat for crops:
-        encoder_hidden_states = encoder_hidden_states.unsqueeze(1).repeat(
-            1, self.crops, 1
-        )  # shape is (B, crops, D)
-
-        # Match the timesteps dimension, unsqueeze and repeat:
-        encoder_hidden_states = encoder_hidden_states.unsqueeze(2).repeat(
-            1, 1, self.num_timesteps, 1
-        )  # (B, crops, T, D)
-
-        # reshape to merge the batch and crops dimensions
-        encoder_hidden_states = encoder_hidden_states.view(
-            B * self.crops, self.num_timesteps, -1
-        )  # (B*crops, T, D)
-
-        # Iterative denoising loop from t_init down to 0
-        for t in reversed(range(self.num_timesteps)):
-            # print(t)
-            for ch in range(self.channels):
-                # Reshape channel latent to grid format for processing
-                latent_ch = current_latent[:, :, ch, :, :].view(N * CROPS, PATCHES, D)
+            for ch in range(num_channels):
+                # Reshape channel latent to U-Net’s expected shape
+                latent_ch = current_latent[:, :, ch, :, :].view(B * CROPS, PATCHES, D)
                 latent_ch = latent_ch.view(
-                    N * CROPS, patch_grid, patch_grid, D
+                    B * CROPS, patch_grid, patch_grid, D
                 ).permute(0, 3, 1, 2)
-
-                # Get the predicted noise for the current timestep using the corresponding U-Net.
-                # We also pass the encoder hidden states from disentangler.
+                assert latent_ch.shape == (
+                    B * CROPS,
+                    D,
+                    patch_grid,
+                    patch_grid,
+                ), f"Expected shape {(B*CROPS, D, patch_grid, patch_grid)}, got {latent_ch.shape}"
                 with torch.no_grad():
-                    # concat channel embeddings with encoder_hidden_states to condiiton
+                    # Build channel-conditioned states for the U-Net
                     channel_emb = self.channel_embeddings.weight[ch]
-                    # expand it so it matches (B*crops, T, channel_emb_dim):
-                    channel_emb = channel_emb.unsqueeze(0).unsqueeze(
-                        0
-                    )  # (1, 1, channel_emb_dim)
+                    channel_emb = channel_emb.unsqueeze(0).unsqueeze(0)
                     channel_emb = channel_emb.repeat(B * CROPS, self.num_timesteps, 1)
+
                     class_and_ch_conditioning = torch.cat(
                         [encoder_hidden_states, channel_emb],
-                        dim=-1,
-                    )  # produce shape (B*crops, T, D + channel_emb_dim)
-
-                    t_tensor = torch.full(
-                        (N * CROPS,), t, device=x.device, dtype=torch.long
+                        dim=-1,  # shape: (B*crops, T, D + channel_emb_dim)
                     )
 
+                    # Predict the noise
                     noise_pred = self.shared_unet(
                         latent_ch,
                         t_tensor,
@@ -321,25 +272,118 @@ class DisentangledDiffusionModule(pl.LightningModule):
                         return_dict=False,
                     )[0]
 
-                # Use the noise scheduler's step function to update the latent
+                # Use the scheduler step to get the new latent
                 new_latent_ch = self.noise_scheduler.step(
                     noise_pred, t, latent_ch
                 ).prev_sample
 
-                # Reshape back to (N, CROPS, PATCHES, D)
+                # Reshape back to (B, CROPS, PATCHES, D)
                 new_latent_ch = new_latent_ch.permute(0, 2, 3, 1).reshape(
-                    N, CROPS, PATCHES, D
+                    B, CROPS, PATCHES, D
                 )
                 current_latent[:, :, ch, :, :] = new_latent_ch
 
-        # Add a dummy patch for the CLS token at the beginning
+        return current_latent
+
+    def add_initial_noise(self, latent: torch.Tensor, t_init: int) -> torch.Tensor:
+        """
+        Adds noise to each channel at timestep t_init.
+
+        Args:
+            latent (torch.Tensor): (B, CROPS, channels, PATCHES, D)
+            t_init (int): The noise level (usually num_timesteps - 1)
+
+        Returns:
+            torch.Tensor: Noisy latent of the same shape.
+        """
+        B, CROPS, num_channels, PATCHES, D = latent.shape
+        patch_grid = int(math.sqrt(PATCHES))
+        device = latent.device
+
+        noisy_latent = latent.clone()
+        for ch in range(num_channels):
+            latent_ch = noisy_latent[:, :, ch, :, :].view(B * CROPS, PATCHES, D)
+            latent_ch = latent_ch.view(B * CROPS, patch_grid, patch_grid, D).permute(
+                0, 3, 1, 2
+            )
+            assert latent_ch.shape == (
+                B * CROPS,
+                D,
+                patch_grid,
+                patch_grid,
+            ), f"Expected shape {(B*CROPS, D, patch_grid, patch_grid)}, got {latent_ch.shape}"
+
+            noise = torch.randn_like(latent_ch)
+            timesteps = torch.full(
+                (B * CROPS,), t_init, device=device, dtype=torch.long
+            )
+            noisy_latent_ch = self.noise_scheduler.add_noise(
+                latent_ch, noise, timesteps
+            )
+
+            noisy_latent_ch = noisy_latent_ch.permute(0, 2, 3, 1).reshape(
+                B, CROPS, PATCHES, D
+            )
+            noisy_latent[:, :, ch, :, :] = noisy_latent_ch
+
+        return noisy_latent
+
+    def sample_and_plot(self, x: torch.Tensor) -> torch.Tensor:
+        """
+        Takes an input batch x, encodes it to a latent space, adds noise at the
+        highest timestep, and then denoises iteratively using the channel-wise U-Nets.
+        It decodes the latent to image space and plots the reconstruction.
+        """
+        # Only run on main process
+        if torch.distributed.is_initialized() and torch.distributed.get_rank() != 0:
+            return
+
+        B = x.shape[0]
+
+        # 1) Normalize + cropify
+        x_normed = self.instance_norm(x)
+        cropped_x = self.cropify(x_normed)
+
+        # 2) Encode with MAE
+        latent, _, ind_restore = self.mae.encoder.forward_masked(cropped_x, 0.0)
+        latent = latent.view(
+            B, self.crops, self.channels * self.patches + 1, self.feature_dim
+        )
+        latent = latent[:, :, 1:, :].view(
+            B, self.crops, self.channels, self.patches, self.feature_dim
+        )
+        N, CROPS, _, PATCHES, D = latent.shape
+        patch_grid = int(math.sqrt(PATCHES))
+
+        # 3) Add initial noise at t_init
+        t_init = self.num_timesteps - 1
+        current_latent = self.add_initial_noise(latent, t_init)
+
+        # 4) Build encoder hidden states
+        encoder_hidden_states = self.disentangler(x)
+        encoder_hidden_states = encoder_hidden_states.unsqueeze(1).repeat(
+            1, self.crops, 1
+        )  # (B, crops, D)
+        encoder_hidden_states = encoder_hidden_states.unsqueeze(2).repeat(
+            1, 1, self.num_timesteps, 1
+        )  # (B, crops, T, D)
+        encoder_hidden_states = encoder_hidden_states.view(
+            B * self.crops, self.num_timesteps, -1
+        )
+
+        # 5) Denoise iteratively
+        current_latent = self.iterative_denoise_latent(
+            current_latent, encoder_hidden_states, t_init
+        )
+
+        # 6) Re-insert CLS token + decode
         current_latent = current_latent.reshape(
             N, CROPS, self.channels * self.patches, D
         )
         current_latent = torch.cat(
             [torch.zeros(N, CROPS, 1, D, device=x.device), current_latent], dim=2
         ).reshape(N * CROPS, self.channels * self.patches + 1, D)
-        # Final decoding after denoising loop completes
+
         reconstruction = self.mae.decode_to_reconstruction(
             current_latent,
             ind_restore,
@@ -347,6 +391,7 @@ class DisentangledDiffusionModule(pl.LightningModule):
             self.mae.decoder,
             self.mae.decoder_pred,
         )
+
         x_hat = self.unflatten_tokens(
             reconstruction.cpu(),
             patch_size=self.patch_dim,
@@ -355,16 +400,16 @@ class DisentangledDiffusionModule(pl.LightningModule):
         )
         x_hat = self.uncropify(x_hat).to(x.device)
 
-        mean = x.mean(dim=(2, 3), keepdim=True)  # (B, C, 1, 1)
-        std = x.std(dim=(2, 3), keepdim=True) + 1e-6  # (B, C, 1, 1)
-
-        # Unstandardize reconstructed batch
-        recons_x = (x_hat * std + mean) * 255  # Shape: (B, C, H, W)
+        # 7) Un-standardize & plot
+        mean = x.mean(dim=(2, 3), keepdim=True)
+        std = x.std(dim=(2, 3), keepdim=True) + 1e-6
+        recons_x = (x_hat * std + mean) * 255
 
         x_rgb = torch.cat([to_rgb(img.unsqueeze(0)) for img in x.cpu()], dim=0)
         x_hat_rgb = torch.cat(
             [to_rgb(img.unsqueeze(0)) for img in recons_x.cpu()], dim=0
         )
+
         self.logger.log_image(
             "recons_orig",
             images=[
