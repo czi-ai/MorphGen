@@ -1,0 +1,547 @@
+import inspect
+from typing import Tuple
+
+import pytorch_lightning as pl
+import timm.models.vision_transformer as vit
+import torch
+import torch.nn as nn
+import torch.optim as optim
+from lion_pytorch import Lion
+from losses.supervised_contrastive_loss import SupervisedContrastiveLoss
+from data.data_utils import plot_queue_umap
+from modules.densenet import DenseNetBackbone
+from modules.openphenom import OpenPhenomEncoder
+from modules.vit import vit_base_patch32_512
+from omegaconf import DictConfig
+from torch.optim.lr_scheduler import CosineAnnealingLR, LinearLR, SequentialLR
+from torchvision import models
+from torchvision.models import ResNet50_Weights
+from torchvision.transforms.v2 import CutMix
+from transformers import ViTMAEForPreTraining, ViTModel, ViTConfig
+from pl_modules.pl_module import PerturbationContrastiveModule
+from modules.weightinflatedunet import WeightInflatedUNet2DConditionModel
+from diffusers import DDPMScheduler
+
+from transformers import AutoModel
+import math
+from data.data_utils import to_rgb
+
+
+class DisentangledDiffusionModule(pl.LightningModule):
+    def __init__(self, args: DictConfig):
+        """
+        Args:
+            args: configuration containing:
+                - encoder_type (str): type of encoder to use ("vit", "openphenom", etc.)
+                - img_size (tuple): image dimensions, e.g. (6, 512, 512)
+                - projection_hidden_dim (int): hidden dimension of the projection MLP
+                - projection_dim (int): output embedding dimension
+                - temperature (float): temperature parameter for the contrastive loss
+                - freeze_encoder (bool): whether to freeze the encoder during training
+                - optimizer_type, max_lr, min_lr, weight_decay, betas, eps, warmup_epochs, num_epochs (others)
+        """
+        super(DisentangledDiffusionModule, self).__init__()
+
+        self.disentangler = PerturbationContrastiveModule.load_from_checkpoint(
+            args.disentangler_checkpoint
+        )
+        self.mae = AutoModel.from_pretrained(
+            "recursionpharma/OpenPhenom", trust_remote_code=True
+        )
+        self.mae.eval()
+        self.disentangler.eval()
+
+        self.shared_unet = WeightInflatedUNet2DConditionModel(
+            args.model_id, args.feature_dim, args.feature_dim
+        )
+
+        self.crops = args.crops  # 4
+        self.patch_dim = args.patch_dim  # 16
+        self.img_dim = args.img_size[1]  # 512
+        self.cropped_img_dim = args.img_size[1] // (self.crops // 2)  # 512 / 2 = 256
+        self.patches = (self.cropped_img_dim // self.patch_dim) * (
+            self.cropped_img_dim // self.patch_dim
+        )  # (256 / 16) * (256 / 16) = 256
+        self.channels = args.channels  # 6
+        self.num_classes = args.num_classes
+        self.num_timesteps = args.num_timesteps
+        self.feature_dim = args.feature_dim
+        self.disentangler_feat_dim = args.disentangler_feat_dim  # 512
+        self.channel_emb_dim = (
+            self.shared_unet.unet.config.cross_attention_dim
+            - self.disentangler_feat_dim
+        )  # 768 - 512 = 256
+
+        self.channel_embeddings = nn.Embedding(self.channels, self.channel_emb_dim)
+
+        self.instance_norm = nn.InstanceNorm2d(args.channels, affine=False, eps=1e-6)
+        self.noise_scheduler = DDPMScheduler(
+            num_train_timesteps=self.num_timesteps, beta_schedule="squaredcos_cap_v2"
+        )
+
+        self.criterion = nn.MSELoss()
+        self.clip_grad_norm = args.clip_grad_norm
+
+        # self.proj = nn.Linear(512, 768)
+
+        self.freeze_weights()
+        self.save_hyperparameters()
+        self = torch.compile(self)
+
+    def freeze_weights(self):
+        """Freeze mae and disentangler weights."""
+        # freeze disentangler
+        for param in self.disentangler.parameters():
+            param.requires_grad = False
+        # freeze mae
+        for param in self.mae.parameters():
+            param.requires_grad = False
+
+    def cropify(self, im: torch.Tensor) -> torch.Tensor:
+        """
+        Crops an image tensor of shape (B, 6, 512, 512) into 4 non-overlapping patches,
+        each of shape (B*4, 6, 256, 256).
+
+        Parameters
+        ----------
+        im : torch.Tensor
+            Input image tensor of shape (B, 6, 512, 512).
+
+        Returns
+        -------
+        torch.Tensor
+            Cropped patches of shape (B*4, 6, 256, 256).
+        """
+        B = im.shape[0]
+        # Reshape into 6 chunks along height and width.
+        img = im.view(
+            B,
+            self.channels,
+            self.crops // 2,
+            self.cropped_img_dim,
+            self.crops // 2,
+            self.cropped_img_dim,
+        )
+        # Permute to bring the crop dimensions forward: (B, 2, 2, 6, 256, 256)
+        img = img.permute(0, 2, 4, 1, 3, 5)
+        # Flatten the crop dimensions into the batch dimension.
+        return img.reshape(
+            B * (self.crops // 2) * (self.crops // 2),
+            self.channels,
+            self.cropped_img_dim,
+            self.cropped_img_dim,
+        )
+
+    def unflatten_tokens(
+        self,
+        tokens: torch.Tensor,
+        patch_size: int,
+        num_modalities: int = 1,
+        channel_agnostic: bool = False,
+    ) -> torch.Tensor:
+        """
+        Unflattens tokens (N, L, patch_size**2 * C) into image tensor (N, C, H, W)
+        where H = W = sqrt(L / num_modalities) * patch_size.
+
+        Parameters
+        ----------
+        tokens : torch.Tensor
+            Input token tensor of shape (N, L, patch_size**2 * C).
+        patch_size : int
+            The side length of each patch.
+        num_modalities : int, optional
+            Number of modalities (used as the number of channels in this case).
+        channel_agnostic : bool, optional
+            If True, interprets the tokens channel-agnostically (default: False).
+
+        Returns
+        -------
+        img : torch.Tensor
+            Reconstructed image tensor of shape (N, C, H, W).
+        """
+        # Compute the spatial grid size of tokens per modality.
+        grid_tokens = tokens.shape[1] // num_modalities
+        h = w = int(math.sqrt(grid_tokens))
+        if h * w != grid_tokens:
+            raise ValueError(
+                "The square root of the number of tokens per modality is not an integer."
+            )
+
+        if channel_agnostic:
+            # Reshape to (N, num_modalities, h, w, patch_size, patch_size)
+            # Here "-1" infers the num_modalities since: tokens.shape[1] == num_modalities * h * w.
+            x = tokens.reshape(tokens.shape[0], -1, h, w, patch_size, patch_size)
+            # Permute to (N, num_modalities, h, patch_size, w, patch_size)
+            x = x.permute(0, 1, 2, 4, 3, 5)
+        else:
+            # For non-channel-agnostic case.
+            x = tokens.reshape(tokens.shape[0], h, w, patch_size, patch_size, -1)
+            x = x.permute(0, 5, 1, 3, 2, 4)
+        # Merge the spatial patches back together.
+        img = x.reshape(x.shape[0], -1, h * patch_size, w * patch_size)
+        return img
+
+    def uncropify(self, crops: torch.Tensor) -> torch.Tensor:
+        """
+        Reassembles cropped patches (B*4, 6, 256, 256) into the original image tensor (B, 6, 512, 512).
+
+        Parameters
+        ----------
+        crops : torch.Tensor
+            Cropped patches of shape (B*4, 6, 256, 256).
+
+        Returns
+        -------
+        torch.Tensor
+            Reconstructed image tensor of shape (B, 6, 512, 512).
+        """
+        B = crops.shape[0] // self.crops
+        # Reshape to restore the spatial grid: (B, 2, 2, 6, 256, 256)
+        img = crops.view(
+            B,
+            self.crops // 2,
+            self.crops // 2,
+            self.channels,
+            self.cropped_img_dim,
+            self.cropped_img_dim,
+        )
+        # Inverse the permutation applied in cropify.
+        img = img.permute(0, 3, 1, 4, 2, 5)
+        # Reshape to merge the patches back into full image dimensions.
+        return img.reshape(B, self.channels, self.img_dim, self.img_dim)
+
+    def sample_and_plot(self, x: torch.Tensor) -> torch.Tensor:
+        """
+        Takes an input batch x, encodes it to a latent space, adds noise at the
+        highest timestep, and then denoises iteratively using the channel-wise U-Nets.
+        It decodes the latent to image space and plots the reconstruction.
+
+        Args:
+            x (torch.Tensor): Input tensor of shape (B, C, H, W).
+            plot_interval (int): Interval (in timesteps) at which to decode and plot.
+        """
+        # Only run on the main process in distributed mode.
+        if torch.distributed.is_initialized() and torch.distributed.get_rank() != 0:
+            return
+        # Get input shape, channel-normalize and cropify
+        B = x.shape[0]
+        x_normed = self.instance_norm(x)
+        cropped_x = self.cropify(x_normed)
+
+        # Encode with MAE encoder (no masking)
+        latent, _, ind_restore = self.mae.encoder.forward_masked(cropped_x, 0.0)
+        # Reshape latent to (B, CROPS, channels * PATCHES + 1, feature_dim)
+        latent = latent.view(
+            B, self.crops, self.channels * self.patches + 1, self.feature_dim
+        )
+        # Drop the CLS token and reshape to (B, CROPS, channels, PATCHES, feature_dim)
+        latent = latent[:, :, 1:, :].view(
+            B, self.crops, self.channels, self.patches, self.feature_dim
+        )
+        N, CROPS, _, PATCHES, D = latent.shape
+
+        # Work on a copy to add noise and then denoise iteratively
+        current_latent = latent.clone()
+
+        # Determine patch grid dimensions (assumes PATCHES is a perfect square)
+        patch_grid = int(math.sqrt(PATCHES))
+
+        # Add initial noise at the maximum noise level (t_init)
+        t_init = self.num_timesteps - 1
+        for ch in range(self.channels):
+            # Reshape to grid format for the U-Net (merge batch and crop dims)
+            latent_ch = current_latent[:, :, ch, :, :].view(N * CROPS, PATCHES, D)
+            latent_ch = latent_ch.view(N * CROPS, patch_grid, patch_grid, D).permute(
+                0, 3, 1, 2
+            )
+            # Sample noise and add using the noise scheduler
+            noise = torch.randn_like(latent_ch)
+            timesteps = torch.full(
+                (N * CROPS,), t_init, device=x.device, dtype=torch.long
+            )
+            noisy_latent_ch = self.noise_scheduler.add_noise(
+                latent_ch, noise, timesteps
+            )
+            # Reshape back to (N, CROPS, PATCHES, D)
+            noisy_latent_ch = noisy_latent_ch.permute(0, 2, 3, 1).reshape(
+                N, CROPS, PATCHES, D
+            )
+            current_latent[:, :, ch, :, :] = noisy_latent_ch
+
+        # Compute the encoder hidden states
+        encoder_hidden_states = self.disentangler(x)
+        # Repeat for crops:
+        encoder_hidden_states = encoder_hidden_states.unsqueeze(1).repeat(
+            1, self.crops, 1
+        )  # shape is (B, crops, D)
+
+        # Match the timesteps dimension, unsqueeze and repeat:
+        encoder_hidden_states = encoder_hidden_states.unsqueeze(2).repeat(
+            1, 1, self.num_timesteps, 1
+        )  # (B, crops, T, D)
+
+        # reshape to merge the batch and crops dimensions
+        encoder_hidden_states = encoder_hidden_states.view(
+            B * self.crops, self.num_timesteps, -1
+        )  # (B*crops, T, D)
+
+        # Iterative denoising loop from t_init down to 0
+        for t in reversed(range(self.num_timesteps)):
+            # print(t)
+            for ch in range(self.channels):
+                # Reshape channel latent to grid format for processing
+                latent_ch = current_latent[:, :, ch, :, :].view(N * CROPS, PATCHES, D)
+                latent_ch = latent_ch.view(
+                    N * CROPS, patch_grid, patch_grid, D
+                ).permute(0, 3, 1, 2)
+
+                # Get the predicted noise for the current timestep using the corresponding U-Net.
+                # We also pass the encoder hidden states from disentangler.
+                with torch.no_grad():
+                    # concat channel embeddings with encoder_hidden_states to condiiton
+                    channel_emb = self.channel_embeddings.weight[ch]
+                    # expand it so it matches (B*crops, T, channel_emb_dim):
+                    channel_emb = channel_emb.unsqueeze(0).unsqueeze(
+                        0
+                    )  # (1, 1, channel_emb_dim)
+                    channel_emb = channel_emb.repeat(B * CROPS, self.num_timesteps, 1)
+                    class_and_ch_conditioning = torch.cat(
+                        [encoder_hidden_states, channel_emb],
+                        dim=-1,
+                    )  # produce shape (B*crops, T, D + channel_emb_dim)
+
+                    t_tensor = torch.full(
+                        (N * CROPS,), t, device=x.device, dtype=torch.long
+                    )
+
+                    noise_pred = self.shared_unet(
+                        latent_ch,
+                        t_tensor,
+                        class_and_ch_conditioning,
+                        return_dict=False,
+                    )[0]
+
+                # Use the noise scheduler's step function to update the latent
+                new_latent_ch = self.noise_scheduler.step(
+                    noise_pred, t, latent_ch
+                ).prev_sample
+
+                # Reshape back to (N, CROPS, PATCHES, D)
+                new_latent_ch = new_latent_ch.permute(0, 2, 3, 1).reshape(
+                    N, CROPS, PATCHES, D
+                )
+                current_latent[:, :, ch, :, :] = new_latent_ch
+
+        # Add a dummy patch for the CLS token at the beginning
+        current_latent = current_latent.reshape(
+            N, CROPS, self.channels * self.patches, D
+        )
+        current_latent = torch.cat(
+            [torch.zeros(N, CROPS, 1, D, device=x.device), current_latent], dim=2
+        ).reshape(N * CROPS, self.channels * self.patches + 1, D)
+        # Final decoding after denoising loop completes
+        reconstruction = self.mae.decode_to_reconstruction(
+            current_latent,
+            ind_restore,
+            self.mae.encoder_decoder_proj,
+            self.mae.decoder,
+            self.mae.decoder_pred,
+        )
+        x_hat = self.unflatten_tokens(
+            reconstruction.cpu(),
+            patch_size=self.patch_dim,
+            num_modalities=self.channels,
+            channel_agnostic=True,
+        )
+        x_hat = self.uncropify(x_hat).to(x.device)
+
+        mean = x.mean(dim=(2, 3), keepdim=True)  # (B, C, 1, 1)
+        std = x.std(dim=(2, 3), keepdim=True) + 1e-6  # (B, C, 1, 1)
+
+        # Unstandardize reconstructed batch
+        recons_x = (x_hat * std + mean) * 255  # Shape: (B, C, H, W)
+
+        x_rgb = torch.cat([to_rgb(img.unsqueeze(0)) for img in x.cpu()], dim=0)
+        x_hat_rgb = torch.cat(
+            [to_rgb(img.unsqueeze(0)) for img in recons_x.cpu()], dim=0
+        )
+        self.logger.log_image(
+            "recons_orig",
+            images=[
+                x_hat_rgb[0].permute(1, 2, 0).cpu().detach().numpy(),
+                x_rgb[0].permute(1, 2, 0).cpu().detach().numpy(),
+            ],
+        )
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        B = x.shape[0]
+        x = self.instance_norm(x)
+        cropped_x = self.cropify(x)
+        latent, _, ind_restore = self.mae.encoder.forward_masked(cropped_x, 0.0)
+        latent = latent.view(
+            B, self.crops, self.channels * self.patches + 1, self.feature_dim
+        )  # Reshape CLS token at the right level
+        latent = latent[:, :, 1:, :].view(
+            B, self.crops, self.channels, self.patches, self.feature_dim
+        )  # Drop CLS token & reshape correctly -> (B, CROPS, C, PATCHES, D)
+        N, CROPS, _, PATCHES, D = latent.shape
+
+        preds_unet = torch.zeros_like(latent)
+        noise_content = torch.randn_like(latent)
+
+        # encoder_hidden_states = self.proj(self.disentangler(x))
+        encoder_hidden_states = self.disentangler(x)
+        # Repeat for crops:
+        encoder_hidden_states = encoder_hidden_states.unsqueeze(1).repeat(
+            1, self.crops, 1
+        )  # shape is (B, crops, D)
+
+        # Match the timesteps dimension, unsqueeze and repeat:
+        encoder_hidden_states = encoder_hidden_states.unsqueeze(2).repeat(
+            1, 1, self.num_timesteps, 1
+        )  # (B, crops, T, D)
+
+        # reshape to merge the batch and crops dimensions
+        encoder_hidden_states = encoder_hidden_states.view(
+            B * self.crops, self.num_timesteps, -1
+        )  # (B*crops, T, D)
+
+        for ch in range(self.channels):
+            latent_ch = latent[:, :, ch, :, :].view(N * CROPS, PATCHES, D)
+            latent_ch = latent_ch.view(
+                N * CROPS, int(math.sqrt(PATCHES)), int(math.sqrt(PATCHES)), D
+            )
+            latent_ch = torch.permute(latent_ch, (0, 3, 1, 2))
+            noise = torch.randn_like(latent_ch)  # sample noise to add to the latent
+            timesteps = torch.randint(
+                0, self.num_timesteps, (N * CROPS,), device=x.device
+            ).long()
+
+            noisy_latent_ch = self.noise_scheduler.add_noise(
+                latent_ch, noise, timesteps
+            )
+
+            channel_emb = self.channel_embeddings.weight[ch]
+            # expand it so it matches (B*crops, T, channel_emb_dim):
+            channel_emb = channel_emb.unsqueeze(0).unsqueeze(
+                0
+            )  # (1, 1, channel_emb_dim)
+            channel_emb = channel_emb.repeat(B * CROPS, self.num_timesteps, 1)
+            class_and_ch_conditioning = torch.cat(
+                [encoder_hidden_states, channel_emb],
+                dim=-1,  # produce shape (B*crops, T, D + channel_emb_dim)
+            )
+
+            pred_ch = self.shared_unet(
+                noisy_latent_ch, timesteps, class_and_ch_conditioning, return_dict=False
+            )[0]
+
+            pred_ch = pred_ch.permute(0, 2, 3, 1).reshape(N, CROPS, PATCHES, D)
+            noise = noise.permute(0, 2, 3, 1).reshape(N, CROPS, PATCHES, D)
+            preds_unet[:, :, ch, :, :] = pred_ch
+            noise_content[:, :, ch, :, :] = noise
+
+        return preds_unet, noise_content
+
+    def training_step(self, batch: Tuple[torch.Tensor, torch.Tensor], batch_idx: int):
+        x, y = batch
+        preds, noise = self.forward(x)
+        loss = self.criterion(preds, noise)
+        self.log("train_loss", loss, on_step=True, on_epoch=True, prog_bar=True)
+        if batch_idx % 1000 == 0:
+            self.sample_and_plot(x)
+        return loss
+
+    def validation_step(self, batch: Tuple[torch.Tensor, torch.Tensor], batch_idx: int):
+        x, y = batch
+        preds, noise = self.forward(x)
+        loss = self.criterion(preds, noise)
+        self.log("val_loss", loss, on_step=True, on_epoch=True, prog_bar=True)
+        if batch_idx % 1000 == 0:
+            self.sample_and_plot(x)
+
+        return loss
+
+    def test_step(self, batch: Tuple[torch.Tensor, torch.Tensor], batch_idx: int):
+        x, y = batch
+        preds, noise = self.forward(x)
+        loss = self.criterion(preds, noise)
+        self.log("test_loss", loss, on_step=True, on_epoch=True, prog_bar=True)
+        if batch_idx % 1000 == 0:
+            self.sample_and_plot(x)
+
+        return loss
+
+    def configure_optimizers(self) -> dict:
+        """Configure the optimizer and learning rate scheduler similarly to your classifier."""
+        args = self.hparams.args
+        if args.optimizer_type == "sgd":
+            optimizer = optim.SGD(
+                list(self.shared_unet.parameters())
+                + list(self.channel_embeddings.parameters()),
+                lr=args.max_lr,
+                momentum=0.9,
+                weight_decay=args.weight_decay,
+            )
+        elif args.optimizer_type == "adamw":
+            fused_avail = "fused" in inspect.signature(optim.AdamW).parameters
+            optimizer = optim.AdamW(
+                list(self.shared_unet.parameters())
+                + list(self.channel_embeddings.parameters()),
+                lr=args.max_lr,
+                betas=(args.betas[0], args.betas[1]),
+                eps=args.eps,
+                weight_decay=args.weight_decay,
+                fused=fused_avail,
+            )
+        elif args.optimizer_type == "lion":
+            optimizer = Lion(
+                list(self.shared_unet.parameters())
+                + list(self.channel_embeddings.parameters()),
+                lr=args.max_lr,
+                betas=(args.betas[0], args.betas[1]),
+                use_triton=True,
+                weight_decay=args.weight_decay,
+            )
+        else:
+            raise ValueError(f"Unsupported optimizer type: {args.optimizer_type}")
+
+        # Setup schedulers: linear warmup followed by cosine annealing
+        warmup_scheduler = LinearLR(
+            optimizer,
+            start_factor=0.01,
+            total_iters=args.warmup_epochs,
+        )
+        cosine_scheduler = CosineAnnealingLR(
+            optimizer,
+            T_max=args.num_epochs - args.warmup_epochs,
+            eta_min=args.min_lr,
+        )
+        scheduler = SequentialLR(
+            optimizer,
+            schedulers=[warmup_scheduler, cosine_scheduler],
+            milestones=[args.warmup_epochs],
+        )
+        return {
+            "optimizer": optimizer,
+            "lr_scheduler": {"scheduler": scheduler, "interval": "epoch"},
+        }
+
+    def on_before_optimizer_step(self, optimizer: torch.optim.Optimizer):
+        # for name, param in self.named_parameters():
+        #     if param.requires_grad and param.grad is None:
+        #         print(f"Parameter {name} is trainable but not used in the computation graph.")
+        #     elif param.requires_grad:
+        #         print(name)
+        # breakpoint()
+        grad_norm = torch.nn.utils.clip_grad_norm_(
+            self.parameters(), max_norm=self.clip_grad_norm
+        )
+        self.log(
+            "grad_norm",
+            grad_norm,
+            on_step=True,
+            on_epoch=False,
+            prog_bar=True,
+            sync_dist=True,
+        )
