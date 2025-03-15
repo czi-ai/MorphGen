@@ -60,3 +60,9 @@ diff_model:
   clip_grad_norm: 1e6 # no grad clipping
   reduce_channels: False
   model_id: "CompVis/stable-diffusion-v1-4"
+  use_ema: False
+  ema_decay: 0.999
+  loss_type: "MSE" # MSE_VLB, MSE
+  prediction_type: "eps" # eps, v_pred
+  classifier_free: False
+   

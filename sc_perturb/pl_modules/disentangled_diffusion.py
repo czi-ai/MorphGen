@@ -71,6 +71,11 @@ class DisentangledDiffusionModule(pl.LightningModule):
             self.shared_unet.unet.config.cross_attention_dim
             - self.disentangler_feat_dim
         )  # 768 - 512 = 256
+        self.use_ema = args.use_ema
+        self.ema_decay = args.ema_decay
+        self.prediction_type = args.prediction_type
+        self.loss_type = args.loss_type
+        self.classifier_free = args.classifier_free
 
         self.channel_embeddings = nn.Embedding(self.channels, self.channel_emb_dim)
 
@@ -328,7 +333,7 @@ class DisentangledDiffusionModule(pl.LightningModule):
 
         return noisy_latent
 
-    def sample_and_plot(self, x: torch.Tensor) -> torch.Tensor:
+    def sample_and_plot(self, x: torch.Tensor, split: str) -> torch.Tensor:
         """
         Takes an input batch x, encodes it to a latent space, adds noise at the
         highest timestep, and then denoises iteratively using the channel-wise U-Nets.
@@ -411,7 +416,7 @@ class DisentangledDiffusionModule(pl.LightningModule):
         )
 
         self.logger.log_image(
-            "recons_orig",
+            f"{split}/recons_orig",
             images=[
                 x_hat_rgb[0].permute(1, 2, 0).cpu().detach().numpy(),
                 x_rgb[0].permute(1, 2, 0).cpu().detach().numpy(),
@@ -493,8 +498,8 @@ class DisentangledDiffusionModule(pl.LightningModule):
         preds, noise = self.forward(x)
         loss = self.criterion(preds, noise)
         self.log("train_loss", loss, on_step=True, on_epoch=True, prog_bar=True)
-        if batch_idx % 1000 == 0:
-            self.sample_and_plot(x)
+        if batch_idx % 1000 == 999:
+            self.sample_and_plot(x, split="train")
         return loss
 
     def validation_step(self, batch: Tuple[torch.Tensor, torch.Tensor], batch_idx: int):
@@ -502,8 +507,8 @@ class DisentangledDiffusionModule(pl.LightningModule):
         preds, noise = self.forward(x)
         loss = self.criterion(preds, noise)
         self.log("val_loss", loss, on_step=True, on_epoch=True, prog_bar=True)
-        if batch_idx % 1000 == 0:
-            self.sample_and_plot(x)
+        if batch_idx % 2000 == 0:
+            self.sample_and_plot(x, split="val")
 
         return loss
 
