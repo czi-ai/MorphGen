@@ -518,7 +518,7 @@ class DisentangledDiffusionModule(pl.LightningModule):
         loss = self.criterion(preds, noise)
         self.log("test_loss", loss, on_step=True, on_epoch=True, prog_bar=True)
         if batch_idx % 1000 == 0:
-            self.sample_and_plot(x)
+            self.sample_and_plot(x, split="test")
 
         return loss
 
