@@ -168,8 +168,6 @@ def main(config: DictConfig):
         callbacks=callback_list,
         log_every_n_steps=5,  # Log every step
         # precision=16,
-        # overfit_batches=16,
-        # profiler=pytorch_profiler,
     )
 
     # Train the model

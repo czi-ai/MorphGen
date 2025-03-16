@@ -346,8 +346,8 @@ class DisentangledDiffusionModule(pl.LightningModule):
         B = x.shape[0]
 
         # 1) Normalize + cropify
-        x_normed = self.instance_norm(x)
-        cropped_x = self.cropify(x_normed)
+        normed_x = self.instance_norm(x)
+        cropped_x = self.cropify(normed_x)
 
         # 2) Encode with MAE
         latent, _, ind_restore = self.mae.encoder.forward_masked(cropped_x, 0.0)
@@ -408,13 +408,12 @@ class DisentangledDiffusionModule(pl.LightningModule):
         # 7) Un-standardize & plot
         mean = x.mean(dim=(2, 3), keepdim=True)
         std = x.std(dim=(2, 3), keepdim=True) + 1e-6
-        recons_x = (x_hat * std + mean) * 255
+        recons_x = x_hat * std + mean
 
         x_rgb = torch.cat([to_rgb(img.unsqueeze(0)) for img in x.cpu()], dim=0)
         x_hat_rgb = torch.cat(
             [to_rgb(img.unsqueeze(0)) for img in recons_x.cpu()], dim=0
         )
-
         self.logger.log_image(
             f"{split}/recons_orig",
             images=[
@@ -425,8 +424,8 @@ class DisentangledDiffusionModule(pl.LightningModule):
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         B = x.shape[0]
-        x = self.instance_norm(x)
-        cropped_x = self.cropify(x)
+        normed_x = self.instance_norm(x)
+        cropped_x = self.cropify(normed_x)
         latent, _, ind_restore = self.mae.encoder.forward_masked(cropped_x, 0.0)
         latent = latent.view(
             B, self.crops, self.channels * self.patches + 1, self.feature_dim
@@ -490,7 +489,6 @@ class DisentangledDiffusionModule(pl.LightningModule):
             noise = noise.permute(0, 2, 3, 1).reshape(N, CROPS, PATCHES, D)
             preds_unet[:, :, ch, :, :] = pred_ch
             noise_content[:, :, ch, :, :] = noise
-
         return preds_unet, noise_content
 
     def training_step(self, batch: Tuple[torch.Tensor, torch.Tensor], batch_idx: int):
