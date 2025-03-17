@@ -365,7 +365,7 @@ class DisentangledDiffusionModule(pl.LightningModule):
         current_latent = self.add_initial_noise(latent, t_init)
 
         # 4) Build encoder hidden states
-        encoder_hidden_states = self.disentangler(x)
+        encoder_hidden_states = self.disentangler(normed_x)
         encoder_hidden_states = encoder_hidden_states.unsqueeze(1).repeat(
             1, self.crops, 1
         )  # (B, crops, D)
@@ -439,7 +439,7 @@ class DisentangledDiffusionModule(pl.LightningModule):
         noise_content = torch.randn_like(latent)
 
         # encoder_hidden_states = self.proj(self.disentangler(x))
-        encoder_hidden_states = self.disentangler(x)
+        encoder_hidden_states = self.disentangler(normed_x)
         # Repeat for crops:
         encoder_hidden_states = encoder_hidden_states.unsqueeze(1).repeat(
             1, self.crops, 1
