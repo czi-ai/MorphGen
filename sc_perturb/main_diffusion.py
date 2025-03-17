@@ -101,6 +101,7 @@ def main(config: DictConfig):
     img_size = train_loader.dataset[0][0].shape
 
     args.model, model = create_model(args, img_size, num_classes)
+    # model = torch.compile(model)
 
     # Gradient accumulation steps
     # grad_accum_steps = args.effective_batch_size // (args.batch_size * 1)  # single gpu

@@ -25,6 +25,7 @@ from diffusers import DDPMScheduler
 from transformers import AutoModel
 import math
 from data.data_utils import to_rgb
+import numpy as np
 
 
 class DisentangledDiffusionModule(pl.LightningModule):
@@ -42,14 +43,10 @@ class DisentangledDiffusionModule(pl.LightningModule):
         """
         super(DisentangledDiffusionModule, self).__init__()
 
-        self.disentangler = PerturbationContrastiveModule.load_from_checkpoint(
-            args.disentangler_checkpoint
-        )
         self.mae = AutoModel.from_pretrained(
             "recursionpharma/OpenPhenom", trust_remote_code=True
         )
         self.mae.eval()
-        self.disentangler.eval()
 
         self.shared_unet = WeightInflatedUNet2DConditionModel(
             args.model_id, args.feature_dim, args.feature_dim
@@ -77,9 +74,33 @@ class DisentangledDiffusionModule(pl.LightningModule):
         self.loss_type = args.loss_type
         self.classifier_free = args.classifier_free
 
-        self.channel_embeddings = nn.Embedding(self.channels, self.channel_emb_dim)
+        # conditioning embeddings
+        self.use_fixed_embeds = args.use_fixed_embeds
+        self.use_precomputed_embeds = args.use_precomputed_embeds
+        if not self.use_precomputed_embeds:
+            assert self.use_fixed_embeds, (
+                "If not using precomputed embeddings, must use fixed embeddings "
+                "(i.e., a frozen disentangler)."
+            )
+
+        self.channel_embeddings = nn.Embedding(
+            self.channels, self.channel_emb_dim, _freeze=self.use_fixed_embeds
+        )
+        if self.use_precomputed_embeds:
+            self.precomputed_embeds_path = args.precomputed_embeds_path
+            self.pert_embeds = torch.from_numpy(np.load(self.precomputed_embeds_path))
+            # create nn.embeddings from pert_embeds
+            self.pert_embeddings = nn.Embedding.from_pretrained(
+                self.pert_embeds, freeze=self.use_fixed_embeds
+            )
+        else:
+            self.disentangler = PerturbationContrastiveModule.load_from_checkpoint(
+                args.disentangler_checkpoint
+            )
+            self.disentangler.eval()
 
         self.instance_norm = nn.InstanceNorm2d(args.channels, affine=False, eps=1e-6)
+
         self.noise_scheduler = DDPMScheduler(
             num_train_timesteps=self.num_timesteps, beta_schedule="squaredcos_cap_v2"
         )
@@ -91,13 +112,13 @@ class DisentangledDiffusionModule(pl.LightningModule):
 
         self.freeze_weights()
         self.save_hyperparameters()
-        self = torch.compile(self)
 
     def freeze_weights(self):
         """Freeze mae and disentangler weights."""
         # freeze disentangler
-        for param in self.disentangler.parameters():
-            param.requires_grad = False
+        if not self.use_precomputed_embeds:
+            for param in self.disentangler.parameters():
+                param.requires_grad = False
         # freeze mae
         for param in self.mae.parameters():
             param.requires_grad = False
@@ -333,7 +354,9 @@ class DisentangledDiffusionModule(pl.LightningModule):
 
         return noisy_latent
 
-    def sample_and_plot(self, x: torch.Tensor, split: str) -> torch.Tensor:
+    def sample_and_plot(
+        self, x: torch.Tensor, y: torch.Tensor, split: str
+    ) -> torch.Tensor:
         """
         Takes an input batch x, encodes it to a latent space, adds noise at the
         highest timestep, and then denoises iteratively using the channel-wise U-Nets.
@@ -365,7 +388,10 @@ class DisentangledDiffusionModule(pl.LightningModule):
         current_latent = self.add_initial_noise(latent, t_init)
 
         # 4) Build encoder hidden states
-        encoder_hidden_states = self.disentangler(normed_x)
+        if self.use_precomputed_embeds:
+            encoder_hidden_states = self.pert_embeddings(y)
+        else:
+            encoder_hidden_states = self.disentangler(normed_x)
         encoder_hidden_states = encoder_hidden_states.unsqueeze(1).repeat(
             1, self.crops, 1
         )  # (B, crops, D)
@@ -422,7 +448,7 @@ class DisentangledDiffusionModule(pl.LightningModule):
             ],
         )
 
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
+    def forward(self, x: torch.Tensor, y: torch.Tensor) -> torch.Tensor:
         B = x.shape[0]
         normed_x = self.instance_norm(x)
         cropped_x = self.cropify(normed_x)
@@ -438,8 +464,10 @@ class DisentangledDiffusionModule(pl.LightningModule):
         preds_unet = torch.zeros_like(latent)
         noise_content = torch.randn_like(latent)
 
-        # encoder_hidden_states = self.proj(self.disentangler(x))
-        encoder_hidden_states = self.disentangler(normed_x)
+        if self.use_precomputed_embeds:
+            encoder_hidden_states = self.pert_embeddings(y)
+        else:
+            encoder_hidden_states = self.disentangler(normed_x)
         # Repeat for crops:
         encoder_hidden_states = encoder_hidden_states.unsqueeze(1).repeat(
             1, self.crops, 1
@@ -493,49 +521,52 @@ class DisentangledDiffusionModule(pl.LightningModule):
 
     def training_step(self, batch: Tuple[torch.Tensor, torch.Tensor], batch_idx: int):
         x, y = batch
-        preds, noise = self.forward(x)
+        preds, noise = self.forward(x, y)
         loss = self.criterion(preds, noise)
         self.log("train_loss", loss, on_step=True, on_epoch=True, prog_bar=True)
         if batch_idx % 1000 == 999:
-            self.sample_and_plot(x, split="train")
+            self.sample_and_plot(x, y, split="train")
         return loss
 
     def validation_step(self, batch: Tuple[torch.Tensor, torch.Tensor], batch_idx: int):
         x, y = batch
-        preds, noise = self.forward(x)
+        preds, noise = self.forward(x, y)
         loss = self.criterion(preds, noise)
         self.log("val_loss", loss, on_step=True, on_epoch=True, prog_bar=True)
         if batch_idx % 2000 == 0:
-            self.sample_and_plot(x, split="val")
+            self.sample_and_plot(x, y, split="val")
 
         return loss
 
     def test_step(self, batch: Tuple[torch.Tensor, torch.Tensor], batch_idx: int):
         x, y = batch
-        preds, noise = self.forward(x)
+        preds, noise = self.forward(x, y)
         loss = self.criterion(preds, noise)
         self.log("test_loss", loss, on_step=True, on_epoch=True, prog_bar=True)
         if batch_idx % 1000 == 0:
-            self.sample_and_plot(x, split="test")
+            self.sample_and_plot(x, y, split="test")
 
         return loss
 
     def configure_optimizers(self) -> dict:
         """Configure the optimizer and learning rate scheduler similarly to your classifier."""
         args = self.hparams.args
+        params = list(self.shared_unet.parameters())
+        # Only add embeddings to the optimizer if they're not fixed
+        if not self.use_fixed_embeds:
+            params += list(self.channel_embeddings.parameters())
+            # If using precomputed embeddings, add them
+            if self.use_precomputed_embeds:
+                params += list(self.pert_embeddings.parameters())
+
         if args.optimizer_type == "sgd":
             optimizer = optim.SGD(
-                list(self.shared_unet.parameters())
-                + list(self.channel_embeddings.parameters()),
-                lr=args.max_lr,
-                momentum=0.9,
-                weight_decay=args.weight_decay,
+                params, lr=args.max_lr, momentum=0.9, weight_decay=args.weight_decay
             )
         elif args.optimizer_type == "adamw":
             fused_avail = "fused" in inspect.signature(optim.AdamW).parameters
             optimizer = optim.AdamW(
-                list(self.shared_unet.parameters())
-                + list(self.channel_embeddings.parameters()),
+                params,
                 lr=args.max_lr,
                 betas=(args.betas[0], args.betas[1]),
                 eps=args.eps,
@@ -544,8 +575,7 @@ class DisentangledDiffusionModule(pl.LightningModule):
             )
         elif args.optimizer_type == "lion":
             optimizer = Lion(
-                list(self.shared_unet.parameters())
-                + list(self.channel_embeddings.parameters()),
+                params,
                 lr=args.max_lr,
                 betas=(args.betas[0], args.betas[1]),
                 use_triton=True,
