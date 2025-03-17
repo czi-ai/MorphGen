@@ -123,7 +123,15 @@ def main(config: DictConfig):
     # Build a checkpoint folder name using key hyperparameters.
     ckpt_dir = os.path.join(
         "./checkpoints_diffusion",
-        f"maxlr_{args.model.max_lr}_minlr_{args.model.min_lr}_num_timesteps_{args.model.num_timesteps}_num_epochs_{args.model.num_epochs}",
+        f"maxlr_{args.model.max_lr}\
+        _minlr_{args.model.min_lr}\
+        _num_timesteps_{args.model.num_timesteps}\
+        _num_epochs_{args.model.num_epochs}\
+        _ema_{args.model.use_ema}\
+        _fixed_embeds_{args.model.use_fixed_embeds}\
+        _precomputed_embeds_{args.model.use_precomputed_embeds}\
+        _pred_type_{args.model.prediction_type}\
+        _loss_type_{args.model.loss_type}",
     )
     os.makedirs(ckpt_dir, exist_ok=True)
 
@@ -138,6 +146,7 @@ def main(config: DictConfig):
     # Callbacks
     lr_monitor = LearningRateMonitor(logging_interval="step")
     callback_list = [checkpoint_callback, lr_monitor]
+
     if args.model.use_ema:
         ema_callback = EMAWeightUpdate(decay=args.model.ema_decay)
         model.ema_callback = ema_callback
@@ -146,7 +155,6 @@ def main(config: DictConfig):
     # If continue_checkpoint flag is True, continue from the last checkpoint.
     ckpt_path = None
     if args.continue_checkpoint:
-        # last_ckpt = os.path.join(ckpt_dir, "last.ckpt")
         ckpt_path = get_last_checkpoint(ckpt_dir)  # last_ckpt
         if ckpt_path:
             print(f"Resuming training from last checkpoint: {ckpt_path}")
