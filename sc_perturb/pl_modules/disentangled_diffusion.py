@@ -551,7 +551,7 @@ class DisentangledDiffusionModule(pl.LightningModule):
             on_step=True,
             on_epoch=True,
             prog_bar=True,
-            sync_dist=False,
+            sync_dist=True,
         )
         if batch_idx % 1000 == 999:
             self.sample_and_plot(x, y, split="train")
@@ -576,7 +576,7 @@ class DisentangledDiffusionModule(pl.LightningModule):
             on_step=True,
             on_epoch=True,
             prog_bar=True,
-            sync_dist=False,
+            sync_dist=True,
         )
         if batch_idx % 2000 == 0:
             self.sample_and_plot(x, y, split="val")
@@ -603,7 +603,7 @@ class DisentangledDiffusionModule(pl.LightningModule):
             on_step=True,
             on_epoch=True,
             prog_bar=True,
-            sync_dist=False,
+            sync_dist=True,
         )
         if batch_idx % 1000 == 0:
             self.sample_and_plot(x, y, split="test")
