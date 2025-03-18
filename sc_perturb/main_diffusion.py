@@ -1,17 +1,17 @@
+import glob
+import os
+
 import hydra
 import pytorch_lightning as pl
 import torch
 import torch.profiler
 from data.datamodule import CellDataModule
 from omegaconf import DictConfig
-from pl_modules.pl_module import MoleculeClassifier, PerturbationContrastiveModule
 from pl_modules.disentangled_diffusion import DisentangledDiffusionModule
 from pl_modules.ema_weight_callback import EMAWeightUpdate
 from pytorch_lightning import seed_everything
 from pytorch_lightning.callbacks import LearningRateMonitor, ModelCheckpoint
 from pytorch_lightning.loggers import WandbLogger
-import os
-import glob
 
 # from pytorch_lightning.profilers import PyTorchProfiler
 
@@ -123,15 +123,12 @@ def main(config: DictConfig):
     # Build a checkpoint folder name using key hyperparameters.
     ckpt_dir = os.path.join(
         "./checkpoints_diffusion",
-        f"maxlr_{args.model.max_lr}\
-        _minlr_{args.model.min_lr}\
-        _num_timesteps_{args.model.num_timesteps}\
-        _num_epochs_{args.model.num_epochs}\
-        _ema_{args.model.use_ema}\
-        _fixed_embeds_{args.model.use_fixed_embeds}\
-        _precomputed_embeds_{args.model.use_precomputed_embeds}\
-        _pred_type_{args.model.prediction_type}\
-        _loss_type_{args.model.loss_type}",
+        f"maxlr_{args.model.max_lr}_minlr_{args.model.min_lr}"
+        f"_num_timesteps_{args.model.num_timesteps}_num_epochs_{args.model.num_epochs}"
+        f"_ema_{args.model.use_ema}_fixed_embeds_{args.model.use_fixed_embeds}"
+        f"_precomputed_embeds_{args.model.use_precomputed_embeds}"
+        f"_pred_type_{args.model.prediction_type}_loss_type_{args.model.loss_type}",
+        f"_pretrained_unet_{args.model.pretrained_unet}",
     )
     os.makedirs(ckpt_dir, exist_ok=True)
 

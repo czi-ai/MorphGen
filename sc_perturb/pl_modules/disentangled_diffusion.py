@@ -1,47 +1,24 @@
 import inspect
+import math
 from typing import Tuple
 
+import numpy as np
 import pytorch_lightning as pl
-import timm.models.vision_transformer as vit
 import torch
 import torch.nn as nn
 import torch.optim as optim
-from lion_pytorch import Lion
-
-from losses.supervised_contrastive_loss import SupervisedContrastiveLoss
-from data.data_utils import plot_queue_umap
-from modules.densenet import DenseNetBackbone
-from modules.openphenom import OpenPhenomEncoder
-from modules.vit import vit_base_patch32_512
-from omegaconf import DictConfig
-from torch.optim.lr_scheduler import CosineAnnealingLR, LinearLR, SequentialLR
-from torchvision import models
-from torchvision.models import ResNet50_Weights
-from torchvision.transforms.v2 import CutMix
-from transformers import ViTMAEForPreTraining, ViTModel, ViTConfig
-from pl_modules.pl_module import PerturbationContrastiveModule
-from modules.weightinflatedunet import WeightInflatedUNet2DConditionModel
-from diffusers import DDPMScheduler
-
-from transformers import AutoModel
-import math
 from data.data_utils import to_rgb
-import numpy as np
+from diffusers import DDPMScheduler
+from lion_pytorch import Lion
+from modules.weightinflatedunet import WeightInflatedUNet2DConditionModel
+from omegaconf import DictConfig
+from pl_modules.pl_module import PerturbationContrastiveModule
+from torch.optim.lr_scheduler import CosineAnnealingLR, LinearLR, SequentialLR
+from transformers import AutoModel
 
 
 class DisentangledDiffusionModule(pl.LightningModule):
     def __init__(self, args: DictConfig):
-        """
-        Args:
-            args: configuration containing:
-                - encoder_type (str): type of encoder to use ("vit", "openphenom", etc.)
-                - img_size (tuple): image dimensions, e.g. (6, 512, 512)
-                - projection_hidden_dim (int): hidden dimension of the projection MLP
-                - projection_dim (int): output embedding dimension
-                - temperature (float): temperature parameter for the contrastive loss
-                - freeze_encoder (bool): whether to freeze the encoder during training
-                - optimizer_type, max_lr, min_lr, weight_decay, betas, eps, warmup_epochs, num_epochs (others)
-        """
         super(DisentangledDiffusionModule, self).__init__()
 
         self.mae = AutoModel.from_pretrained(
@@ -50,7 +27,7 @@ class DisentangledDiffusionModule(pl.LightningModule):
         self.mae.eval()
 
         self.shared_unet = WeightInflatedUNet2DConditionModel(
-            args.model_id, args.feature_dim, args.feature_dim
+            args.model_id, args.feature_dim, args.feature_dim, args.pretrained_unet
         )
 
         self.crops = args.crops  # 4
@@ -101,7 +78,9 @@ class DisentangledDiffusionModule(pl.LightningModule):
         self.instance_norm = nn.InstanceNorm2d(args.channels, affine=False, eps=1e-6)
 
         self.noise_scheduler = DDPMScheduler(
-            num_train_timesteps=self.num_timesteps, beta_schedule="squaredcos_cap_v2"
+            num_train_timesteps=self.num_timesteps,
+            beta_schedule="squaredcos_cap_v2",
+            prediction_type=self.prediction_type,
         )
 
         self.criterion = nn.MSELoss()
@@ -296,27 +275,11 @@ class DisentangledDiffusionModule(pl.LightningModule):
                         class_and_ch_conditioning,
                         return_dict=False,
                     )[0]
-                # If v-pred, convert to eps
-                if self.prediction_type == "v_pred":
-                    alpha_t = self.noise_scheduler.alphas_cumprod[t_tensor] ** 0.5
-                    # alpha_t shape = (B*CROPS,)
-
-                    # Expand for broadcasting => (B*CROPS, 1, 1)
-                    alpha_t = alpha_t.view(-1, 1, 1, 1)
-
-                    # model_out => shape (B*CROPS, D, patch_grid, patch_grid)
-                    # latent_ch => shape (B*CROPS, D, patch_grid, patch_grid)
-                    noise_pred = (
-                        alpha_t * model_out + torch.sqrt(1 - alpha_t**2) * latent_ch
-                    )
-                else:
-                    # eps-pred
-                    noise_pred = model_out
 
                 # Use the scheduler step to get the new latent
                 new_latent_ch = self.noise_scheduler.step(
-                    noise_pred, t, latent_ch
-                ).prev_sample
+                    model_out, t, latent_ch
+                ).prev_sample  # this is correct as we pass prediction_type to ddpm scheduler
 
                 # Reshape back to (B, CROPS, PATCHES, D)
                 new_latent_ch = new_latent_ch.permute(0, 2, 3, 1).reshape(
@@ -435,7 +398,7 @@ class DisentangledDiffusionModule(pl.LightningModule):
             on_step=True,
             on_epoch=True,
             prog_bar=True,
-            sync_dist=True,
+            sync_dist=False,
         )
         # 7) Re-insert CLS token + decode
         current_latent = torch.cat(
@@ -569,51 +532,18 @@ class DisentangledDiffusionModule(pl.LightningModule):
 
         return preds_unet, noise_content, latent, timesteps_all
 
-    def calculate_velocity(
-        self,
-        timesteps_all: torch.Tensor,  # shape (N, CROPS, channels)
-        noise: torch.Tensor,  # shape (N, CROPS, channels, PATCHES, D)
-        x_0_latent: torch.Tensor,  # shape (N, CROPS, channels, PATCHES, D) -- clean (unnoised) latent
-    ) -> torch.Tensor:
-        """
-        Calculate the velocity prediction from the noise (eps) and the clean latent x_0_latent
-        at each timestep, using the standard formula:
-
-            v = alpha_t * eps - sqrt(1 - alpha_t^2) * x_0
-
-        Args:
-            timesteps_all (torch.Tensor): (N, CROPS, channels) random timesteps used for each sample-channel.
-            noise (torch.Tensor): (N, CROPS, channels, PATCHES, D) the sampled noise eps.
-            x_0_latent (torch.Tensor): (N, CROPS, channels, PATCHES, D) the clean (unnoised) latent.
-
-        Returns:
-            torch.Tensor:
-                The velocity prediction of shape (N, CROPS, channels, PATCHES, D).
-        """
-        N, CROPS, CH = timesteps_all.shape
-        t_flat = timesteps_all.view(-1)  # shape (N*CROPS*channels,)
-
-        # Get alpha_t for each element
-        alpha_t_flat = self.noise_scheduler.alphas_cumprod[t_flat] ** 0.5
-        # shape => (N*CROPS*channels,)
-
-        # Reshape alpha_t back to (N, CROPS, channels)
-        alpha_t = alpha_t_flat.view(N, CROPS, CH)
-
-        # Expand alpha_t to match (N, CROPS, channels, PATCHES, D)
-        alpha_t = alpha_t.unsqueeze(-1).unsqueeze(-1)  # => (N, CROPS, channels, 1, 1)
-
-        # velocity = alpha_t * eps - sqrt(1 - alpha_t^2) * x_0_latent
-        velocity = alpha_t * noise - torch.sqrt(1 - alpha_t**2) * x_0_latent
-        return velocity
-
     def training_step(self, batch: Tuple[torch.Tensor, torch.Tensor], batch_idx: int):
         x, y = batch
         preds, noise, latents_0, timesteps_all = self.forward(x, y)
-        if self.prediction_type == "eps":
+        B, CROPS, CH, PATCHES, D = latents_0.shape
+        if self.prediction_type == "epsilon":
             target = noise
-        elif self.prediction_type == "v_pred":
-            target = self.calculate_velocity(timesteps_all, noise, latents_0)
+        elif self.prediction_type == "v_prediction":
+            target = self.noise_scheduler.get_velocity(
+                latents_0.reshape(B * CROPS * CH, PATCHES, D),
+                noise.reshape(B * CROPS * CH, PATCHES, D),
+                timesteps_all,
+            ).view(B, CROPS, CH, PATCHES, D)
         loss = self.criterion(preds, target)
         self.log(
             "train_loss",
@@ -621,7 +551,7 @@ class DisentangledDiffusionModule(pl.LightningModule):
             on_step=True,
             on_epoch=True,
             prog_bar=True,
-            sync_dist=True,
+            sync_dist=False,
         )
         if batch_idx % 1000 == 999:
             self.sample_and_plot(x, y, split="train")
@@ -630,13 +560,23 @@ class DisentangledDiffusionModule(pl.LightningModule):
     def validation_step(self, batch: Tuple[torch.Tensor, torch.Tensor], batch_idx: int):
         x, y = batch
         preds, noise, latents_0, timesteps_all = self.forward(x, y)
-        if self.prediction_type == "eps":
+        B, CROPS, CH, PATCHES, D = latents_0.shape
+        if self.prediction_type == "epsilon":
             target = noise
-        elif self.prediction_type == "v_pred":
-            target = self.calculate_velocity(timesteps_all, noise, latents_0)
+        elif self.prediction_type == "v_prediction":
+            target = self.noise_scheduler.get_velocity(
+                latents_0.reshape(B * CROPS * CH, PATCHES, D),
+                noise.reshape(B * CROPS * CH, PATCHES, D),
+                timesteps_all,
+            ).view(B, CROPS, CH, PATCHES, D)
         loss = self.criterion(preds, target)
         self.log(
-            "val_loss", loss, on_step=True, on_epoch=True, prog_bar=True, sync_dist=True
+            "val_loss",
+            loss,
+            on_step=True,
+            on_epoch=True,
+            prog_bar=True,
+            sync_dist=False,
         )
         if batch_idx % 2000 == 0:
             self.sample_and_plot(x, y, split="val")
@@ -646,10 +586,16 @@ class DisentangledDiffusionModule(pl.LightningModule):
     def test_step(self, batch: Tuple[torch.Tensor, torch.Tensor], batch_idx: int):
         x, y = batch
         preds, noise, latents_0, timesteps_all = self.forward(x, y)
-        if self.prediction_type == "eps":
+        B, CROPS, CH, PATCHES, D = latents_0.shape
+
+        if self.prediction_type == "epsilon":
             target = noise
-        elif self.prediction_type == "v_pred":
-            target = self.calculate_velocity(timesteps_all, noise, latents_0)
+        elif self.prediction_type == "v_prediction":
+            target = self.noise_scheduler.get_velocity(
+                latents_0.reshape(B * CROPS * CH, PATCHES, D),
+                noise.reshape(B * CROPS * CH, PATCHES, D),
+                timesteps_all,
+            ).view(B, CROPS, CH, PATCHES, D)
         loss = self.criterion(preds, target)
         self.log(
             "test_loss",
@@ -657,7 +603,7 @@ class DisentangledDiffusionModule(pl.LightningModule):
             on_step=True,
             on_epoch=True,
             prog_bar=True,
-            sync_dist=True,
+            sync_dist=False,
         )
         if batch_idx % 1000 == 0:
             self.sample_and_plot(x, y, split="test")

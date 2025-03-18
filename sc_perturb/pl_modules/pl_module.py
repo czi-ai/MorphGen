@@ -6,9 +6,9 @@ import timm.models.vision_transformer as vit
 import torch
 import torch.nn as nn
 import torch.optim as optim
+from data.data_utils import plot_queue_umap
 from lion_pytorch import Lion
 from losses.supervised_contrastive_loss import SupervisedContrastiveLoss
-from data.data_utils import plot_queue_umap
 from modules.densenet import DenseNetBackbone
 from modules.openphenom import OpenPhenomEncoder
 from modules.vit import vit_base_patch32_512
@@ -17,7 +17,7 @@ from torch.optim.lr_scheduler import CosineAnnealingLR, LinearLR, SequentialLR
 from torchvision import models
 from torchvision.models import ResNet50_Weights
 from torchvision.transforms.v2 import CutMix
-from transformers import ViTMAEForPreTraining, ViTModel, ViTConfig
+from transformers import ViTConfig, ViTMAEForPreTraining, ViTModel
 
 
 class MoleculeClassifier(pl.LightningModule):

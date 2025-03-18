@@ -110,9 +110,9 @@ class Decoder(nn.Module):
             *(
                 ConvDecoderLayer(
                     in_channels=num_channels[-i - 1],
-                    out_channels=num_channels[-i - 2]
-                    if i < num_layers - 1
-                    else img_size[0],
+                    out_channels=(
+                        num_channels[-i - 2] if i < num_layers - 1 else img_size[0]
+                    ),
                     kernel_size=4,
                     stride=2,
                     padding=1,

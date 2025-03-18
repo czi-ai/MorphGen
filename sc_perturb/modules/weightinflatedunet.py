@@ -1,15 +1,18 @@
-from diffusers import UNet2DConditionModel
+import math
+from typing import Optional
+
 import torch
 import torch.nn as nn
-import math
+from diffusers import UNet2DConditionModel
 
 
 class WeightInflatedUNet2DConditionModel(nn.Module):
     def __init__(
         self,
-        model_id: str = "CompVis/stable-diffusion-v1-4",
-        new_in_channels: int = 384,
-        new_out_channels: int = 384,
+        model_id: Optional[str] = "CompVis/stable-diffusion-v1-4",
+        new_in_channels: Optional[int] = 384,
+        new_out_channels: Optional[int] = 384,
+        pretrained: Optional[bool] = True,
     ):
         """
         Loads a pretrained UNet2DConditionModel and inflates its first (conv_in)
@@ -21,11 +24,16 @@ class WeightInflatedUNet2DConditionModel(nn.Module):
             new_out_channels (int): Desired number of output channels (e.g., 384).
         """
         super().__init__()
-        self.unet = UNet2DConditionModel.from_pretrained(model_id, subfolder="unet")
         self.new_in_channels = new_in_channels
         self.new_out_channels = new_out_channels
-
-        self.inflate_conv_layers()
+        if pretrained:
+            self.unet = UNet2DConditionModel.from_pretrained(model_id, subfolder="unet")
+            self.inflate_conv_layers()
+        else:
+            config = UNet2DConditionModel.load_config(model_id, subfolder="unet")
+            config["in_channels"] = new_in_channels
+            config["out_channels"] = new_out_channels
+            self.unet = UNet2DConditionModel.from_config(config)
 
     def inflate_conv_layers(self):
         # --- Inflate conv_in ---
