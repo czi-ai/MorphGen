@@ -46,7 +46,7 @@ diff_model:
   img_size: [512, 512]
   channels: 6
   num_timesteps: 1000
-  use_fixed_embeds: False
+  use_fixed_embeds: True
   use_precomputed_embeds: True
   disentangler_checkpoint: "/mnt/pvc/code/sc_perturb/checkpoints/openphenom_maxlr_0.0003_minlr_5e-05_reduce_chnnls_False_temperature_0.2_moco_True_contrastive_warmup_False/last.ckpt"
   precomputed_embeds_path: "/mnt/pvc/code/sc_perturb/embeds/mean_embeds_train.npy"
@@ -63,7 +63,7 @@ diff_model:
   clip_grad_norm: 1e6 # no clipping
   reduce_channels: False
   model_id: "CompVis/stable-diffusion-v1-4"
-  use_ema: True
+  use_ema: False
   ema_decay: 0.999
   loss_type: "MSE" # MSE_VLB, MSE
   prediction_type: "v_pred" # eps, v_pred

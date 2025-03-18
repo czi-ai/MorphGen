@@ -422,10 +422,22 @@ class DisentangledDiffusionModule(pl.LightningModule):
             current_latent, encoder_hidden_states, t_init
         )
 
-        # 6) Re-insert CLS token + decode
         current_latent = current_latent.reshape(
             N, CROPS, self.channels * self.patches, D
         )
+        # 6) Log MSE in latent space
+        latent_mse = self.criterion(
+            current_latent, latent.view(N, CROPS, self.channels * self.patches, D)
+        )
+        self.log(
+            f"{split}/latent_mse_after_denoising",
+            latent_mse,
+            on_step=True,
+            on_epoch=True,
+            prog_bar=True,
+            sync_dist=True,
+        )
+        # 7) Re-insert CLS token + decode
         current_latent = torch.cat(
             [torch.zeros(N, CROPS, 1, D, device=x.device), current_latent], dim=2
         ).reshape(N * CROPS, self.channels * self.patches + 1, D)
@@ -446,7 +458,7 @@ class DisentangledDiffusionModule(pl.LightningModule):
         )
         x_hat = self.uncropify(x_hat).to(x.device)
 
-        # 7) Un-standardize & plot
+        # 8) Un-standardize & plot
         mean = x.mean(dim=(2, 3), keepdim=True)
         std = x.std(dim=(2, 3), keepdim=True) + 1e-6
         recons_x = x_hat * std + mean
@@ -462,6 +474,16 @@ class DisentangledDiffusionModule(pl.LightningModule):
                 x_rgb[0].permute(1, 2, 0).cpu().detach().numpy(),
             ],
         )
+        if split == "val":
+            # log ch-wise images
+            for ch in range(self.channels):
+                self.logger.log_image(
+                    f"{split}/recons_orig_ch_{ch}",
+                    images=[
+                        recons_x[0, ch].cpu().detach().numpy(),
+                        x[0, ch].cpu().detach().numpy(),
+                    ],
+                )
 
     def forward(self, x: torch.Tensor, y: torch.Tensor) -> torch.Tensor:
         B = x.shape[0]
