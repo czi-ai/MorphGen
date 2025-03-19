@@ -127,7 +127,7 @@ def main(config: DictConfig):
         f"_num_timesteps_{args.model.num_timesteps}_num_epochs_{args.model.num_epochs}"
         f"_ema_{args.model.use_ema}_fixed_embeds_{args.model.use_fixed_embeds}"
         f"_precomputed_embeds_{args.model.use_precomputed_embeds}"
-        f"_pred_type_{args.model.prediction_type}_loss_type_{args.model.loss_type}",
+        f"_pred_type_{args.model.prediction_type}_loss_type_{args.model.loss_type}"
         f"_pretrained_unet_{args.model.pretrained_unet}",
     )
     os.makedirs(ckpt_dir, exist_ok=True)

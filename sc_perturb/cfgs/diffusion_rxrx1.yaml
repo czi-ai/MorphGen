@@ -20,7 +20,7 @@ embedding_folder: embeddings
 seed: 1337
 holdout_ratio: 0.2
 batch_size: 8
-effective_batch_size: 512
+effective_batch_size: 64
 save_numpy: True
 save_parquet: True
 num_workers: 2

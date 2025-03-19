@@ -1,6 +1,7 @@
 import inspect
 import math
-from typing import Tuple
+import os
+from typing import List, Tuple, Union
 
 import numpy as np
 import pytorch_lightning as pl
@@ -14,6 +15,7 @@ from modules.weightinflatedunet import WeightInflatedUNet2DConditionModel
 from omegaconf import DictConfig
 from pl_modules.pl_module import PerturbationContrastiveModule
 from torch.optim.lr_scheduler import CosineAnnealingLR, LinearLR, SequentialLR
+from torchvision.utils import save_image
 from transformers import AutoModel
 
 
@@ -77,11 +79,16 @@ class DisentangledDiffusionModule(pl.LightningModule):
 
         self.instance_norm = nn.InstanceNorm2d(args.channels, affine=False, eps=1e-6)
 
-        self.noise_scheduler = DDPMScheduler(
-            num_train_timesteps=self.num_timesteps,
-            beta_schedule="squaredcos_cap_v2",
-            prediction_type=self.prediction_type,
+        # self.noise_scheduler = DDPMScheduler(
+        #     num_train_timesteps=self.num_timesteps,
+        #     beta_schedule="squaredcos_cap_v2",
+        #     prediction_type=self.prediction_type,
+        # )
+        self.noise_scheduler = DDPMScheduler.from_pretrained(
+            args.model_id, subfolder="scheduler"
         )
+        # self.noise_scheduler.prediction_type = self.prediction_type
+        self.noise_scheduler.register_to_config(prediction_type=self.prediction_type)
 
         self.criterion = nn.MSELoss()
         self.clip_grad_norm = args.clip_grad_norm
@@ -390,12 +397,13 @@ class DisentangledDiffusionModule(pl.LightningModule):
         )
         # 6) Log MSE in latent space
         latent_mse = self.criterion(
-            current_latent, latent.view(N, CROPS, self.channels * self.patches, D)
+            current_latent.reshape(N * CROPS * self.channels, self.patches * D),
+            latent.reshape(N * CROPS * self.channels, self.patches * D),
         )
         self.log(
             f"{split}/latent_mse_after_denoising",
             latent_mse,
-            on_step=True,
+            on_step=False,
             on_epoch=True,
             prog_bar=True,
             sync_dist=False,
@@ -685,3 +693,143 @@ class DisentangledDiffusionModule(pl.LightningModule):
             prog_bar=True,
             sync_dist=True,
         )
+
+    def sample(
+        self,
+        labels: Union[List[int], torch.Tensor],
+        batch_size: int = 4,
+        out_dir: str = "samples",
+        label_embeds: torch.Tensor = None,
+        device: torch.device = torch.device("cuda"),
+    ):
+        """
+        Generate images from random noise, conditioned on a set of label IDs (perturbations).
+
+        Args:
+            labels (List[int] or torch.Tensor):
+                A list or 1D tensor of class/perturbation IDs to generate.
+                Example: [1, 5, 12] or tensor([1, 5, 12]).
+            batch_size (int):
+                How many images to generate per label in one batch.
+            out_dir (str):
+                Folder to store generated images.
+            device (torch.device):
+                Device to run sampling on (CPU or CUDA).
+        """
+        self.eval()  # put model in eval mode
+        os.makedirs(out_dir, exist_ok=True)
+
+        if isinstance(labels, list):
+            labels = torch.tensor(labels, dtype=torch.long, device=device)
+
+        # ----------------------------------------------------------------------
+        # For each label, we'll generate `batch_size` images and store them
+        # in a dedicated folder: samples/<label_id>/image_{idx}.png
+        # ----------------------------------------------------------------------
+        for label_id in labels:
+            label_id = label_id.item() if label_id.dim() > 0 else label_id
+            label_dir = os.path.join(out_dir, f"./samples/label_{label_id}")
+            os.makedirs(label_dir, exist_ok=True)
+
+            # 1) Create random noise in latent space
+            # Shape: (B, CROPS, channels, PATCHES, D)
+            noise_latent = torch.randn(
+                (batch_size, self.crops, self.channels, self.patches, self.feature_dim),
+                device=device,
+            )
+
+            # 2) Build the label/perturbation embeddings for the entire batch
+            # If using precomputed embeddings:
+            if self.use_precomputed_embeds:
+                # shape: (feature_dim,)
+                label_embeds = self.pert_embeddings(
+                    torch.tensor([label_id], device=device)
+                )
+                # Expand to batch_size
+                # shape: (batch_size, feature_dim)
+                label_embeds = label_embeds.repeat(batch_size, 1)
+            else:
+                # If not use_precomputed_embeds and label_embeds is not provided,
+                # assert
+                assert (
+                    label_embeds is not None
+                ), "If not using precomputed embeddings, must provide label_embeds."
+                pass
+
+            # Expand for crops & timesteps
+            # shape: (batch_size, crops, feature_dim)
+            label_embeds = label_embeds.unsqueeze(1).repeat(1, self.crops, 1)
+            # shape: (batch_size, crops, 1, feature_dim) -> then tile across T
+            label_embeds = label_embeds.unsqueeze(2).repeat(
+                1, 1, self.num_timesteps, 1
+            )  # (B, crops, T, D)
+            # finally flatten to (B*crops, T, D)
+            encoder_hidden_states = label_embeds.view(
+                batch_size * self.crops, self.num_timesteps, -1
+            )
+
+            # 3) Iteratively denoise the noise_latent
+            # Start from t = num_timesteps-1
+            t_init = self.num_timesteps - 1
+            generated_latent = self.iterative_denoise_latent(
+                noise_latent,  # shape (B, crops, channels, patches, D)
+                encoder_hidden_states,  # shape (B*crops, T, D)
+                t_init,
+            )
+            # shape after denoising: still (B, crops, channels, patches, D)
+
+            # 4) Decode from latent space -> images via MAE
+            B = batch_size
+            generated_latent = generated_latent.view(
+                B, self.crops, self.channels * self.patches, self.feature_dim
+            )
+            # Insert CLS token of zeros: shape (B, crops, 1, D)
+            cls_token = torch.zeros(B, self.crops, 1, self.feature_dim, device=device)
+            generated_latent = torch.cat([cls_token, generated_latent], dim=2)
+            # flatten to (B*crops, channels*patches+1, D)
+            generated_latent = generated_latent.view(
+                B * self.crops, self.channels * self.patches + 1, self.feature_dim
+            )
+
+            # MAE decode
+            # 'ind_restore' is only relevant when a mask is used in the encoder.
+            ind_restore = (
+                torch.arange(0, (self.channels * self.patches), device=device)
+                .unsqueeze(0)
+                .repeat(B * self.crops, 1)
+            )
+
+            reconstruction = self.mae.decode_to_reconstruction(
+                generated_latent,
+                ind_restore,
+                self.mae.encoder_decoder_proj,
+                self.mae.decoder,
+                self.mae.decoder_pred,
+            )
+
+            # 5) Unflatten tokens from (B*crops, #tokens, patch_size^2) to (B*crops, channels, H, W)
+            x_hat = self.unflatten_tokens(
+                reconstruction,
+                patch_size=self.patch_dim,
+                num_modalities=self.channels,
+                channel_agnostic=True,
+            )
+            # shape: (B*crops, channels, cropped_height, cropped_width)
+            # Then uncropify back to (B, channels, orig_height, orig_width)
+            x_hat = self.uncropify(x_hat)
+            # shape: (B, channels, H, W)
+
+            # 6) Save each sample
+            for i in range(batch_size):
+                img = x_hat[i]
+                # save as tensor
+                np.save(os.path.join(label_dir, f"sample_{i}.npy"), img.cpu().numpy())
+                # But if channels != 3, you might do something like a grayscale or
+                # a multi-channel to RGB. For example:
+                rgb_img = to_rgb(img.unsqueeze(0))  # shape: (1, 3, H, W)
+                # We can then save with torchvision
+                save_path = os.path.join(label_dir, f"sample_{i}.png")
+                save_image(rgb_img, save_path)
+
+        # Return after generating for all labels
+        return
