@@ -10,21 +10,28 @@ from transformers import AutoModel
 
 
 class OpenPhenomEncoder(nn.Module):
-    def __init__(self, return_channelwise_embeddings: bool = False):
+    def __init__(
+        self,
+        feature_dim: Optional[int] = 384,
+        patch_dim: Optional[int] = 16,
+        channels: Optional[int] = 6,
+        crops: Optional[int] = 4,
+        img_dim: Optional[int] = 512,
+        return_channelwise_embeddings: bool = False,
+    ):
         super(OpenPhenomEncoder, self).__init__()
 
         self.encoder = AutoModel.from_pretrained(
             "recursionpharma/OpenPhenom", trust_remote_code=True
         )
         self.encoder.return_channelwise_embeddings = return_channelwise_embeddings
-
         self.patch_size = 256
-        self.feature_dim = 384
-        self.patch_dim = 16
-        self.channels = 6
-        self.crops = 4
-        self.img_dim = 512
-        self.cropped_img_dim = 256
+        self.feature_dim = feature_dim
+        self.patch_dim = patch_dim
+        self.channels = channels
+        self.crops = crops
+        self.img_dim = img_dim
+        self.cropped_img_dim = self.img_dim // (self.crops // 2)  # 512 / 2 = 256
         self.patches = (self.cropped_img_dim // self.patch_dim) * (
             self.cropped_img_dim // self.patch_dim
         )  # (256 / 16) * (256 / 16) = 256
@@ -179,6 +186,7 @@ class OpenPhenomEncoder(nn.Module):
         """
         B, C, H, W = x.shape
         n_crops = (H // self.patch_size) * (W // self.patch_size)
+        x = self.instance_norm(x)
         x = torch.vstack(
             [self.patch_image(i) for i in x]
         )  # convert to 4 256x256 patches
