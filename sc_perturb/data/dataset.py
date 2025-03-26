@@ -10,7 +10,7 @@ from torch.utils.data import Dataset
 from torchvision import transforms as T
 from torchvision.transforms import functional as TF
 
-from data.data_utils import vectorized_convert_tensor_to_rgb, to_rgb
+from data.data_utils import to_rgb, vectorized_convert_tensor_to_rgb
 
 
 class RandomExactRotation:
@@ -76,7 +76,7 @@ class CustomTransform:
             torch.Tensor: Transformed image tensor.
         """
         # Resize the input image to the target size
-        t = [T.Resize(self.resize_shape)]
+        t = [T.Resize(self.resize_shape, interpolation=Image.BICUBIC)]
 
         # Perform augmentation steps
         # adjust p such that (1-p)^3 = 0.5
@@ -91,9 +91,9 @@ class CustomTransform:
         transform = T.Compose(t)
 
         # Apply resizing and augmentations (if any)
-        X = transform(X)
         if not self.reduce_channels:
             X /= 255.0  # Normalize to [0, 1] range
+        X = transform(X)
         # Perform self-standardization
         if self.normalize:
             X = self.self_standardize(X)

@@ -5,9 +5,11 @@ import pytorch_lightning as pl
 import torch
 import torch.nn as nn
 import torch.optim as optim
-from data.datamodule import CellDataModule
 from sklearn.model_selection import train_test_split
 from torch.utils.data import DataLoader, Dataset
+
+from data.datamodule import CellDataModule
+from modules.openphenom import OpenPhenomEncoder
 
 
 def process_embeddings(args):
@@ -148,3 +150,72 @@ def lr_finder(
     # Reset optimizer by manually calling `configure_optimizers`
     optimizers = model.configure_optimizers()
     trainer.optimizers = optimizers if isinstance(optimizers, list) else [optimizers]
+
+
+@torch.no_grad()
+def load_encoder(enc_name, resolution=512, args=None):
+    assert (resolution == 256) or (resolution == 512)
+    assert (enc_name == "dinov2-vit-b") or (enc_name == "openphenom")
+    # 'dinov2-vit-b'
+    if "dino" in enc_name:
+        encoder_type, architecture, model_config = enc_name.split("-")
+        import timm
+
+        encoder = torch.hub.load(
+            "facebookresearch/dinov2", f"dinov2_vit{model_config}14"
+        )
+        del encoder.head
+        patch_resolution = 16 * (resolution // 256)
+        encoder.pos_embed.data = timm.layers.pos_embed.resample_abs_pos_embed(
+            encoder.pos_embed.data,
+            [patch_resolution, patch_resolution],
+        )
+        encoder.head = torch.nn.Identity()
+    elif "openphenom" in enc_name:
+        encoder = OpenPhenomEncoder(
+            feature_dim=args.feature_dim,
+            patch_dim=args.patch_dim,
+            channels=args.channels,
+            crops=args.crops,
+            img_dim=args.img_size[1],
+        )
+    encoder.eval()
+    return encoder
+
+
+def expand_t_like_x(t, x_cur):
+    """Function to reshape time t to broadcastable dimension of x
+    Args:
+      t: [batch_dim,], time vector
+      x: [batch_dim,...], data point
+    """
+    dims = [1] * (len(x_cur.size()) - 1)
+    t = t.view(t.size(0), *dims)
+    return t
+
+
+def get_score_from_velocity(vt, xt, t, path_type="linear"):
+    """Wrapper function: transfrom velocity prediction model to score
+    Args:
+        velocity: [batch_dim, ...] shaped tensor; velocity model output
+        x: [batch_dim, ...] shaped tensor; x_t data point
+        t: [batch_dim,] time tensor
+    """
+    t = expand_t_like_x(t, xt)
+    if path_type == "linear":
+        alpha_t, d_alpha_t = 1 - t, torch.ones_like(xt, device=xt.device) * -1
+        sigma_t, d_sigma_t = t, torch.ones_like(xt, device=xt.device)
+    elif path_type == "cosine":
+        alpha_t = torch.cos(t * np.pi / 2)
+        sigma_t = torch.sin(t * np.pi / 2)
+        d_alpha_t = -np.pi / 2 * torch.sin(t * np.pi / 2)
+        d_sigma_t = np.pi / 2 * torch.cos(t * np.pi / 2)
+    else:
+        raise NotImplementedError
+
+    mean = xt
+    reverse_alpha_ratio = alpha_t / d_alpha_t
+    var = sigma_t**2 - reverse_alpha_ratio * d_sigma_t * sigma_t
+    score = (reverse_alpha_ratio * vt - mean) / var
+
+    return score
