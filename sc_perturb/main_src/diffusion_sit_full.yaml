@@ -1,0 +1,84 @@
+# TASK NAME
+task_name: rxrx1
+wandb:
+  project: "rxrx1"
+  run_name: "diffusion_rxrx1_sit_run"
+  save_dir: "./wandb_logs"
+  mode: "online"
+
+
+# DIRECTORIES FOR DATA
+data_dir: /mnt/pvc/AutoSync/data/rxrx1
+embedding_path: Null
+
+# DIRECTORIES FOR RESULTS
+experiment_directory: project_folder/experiments/
+checkpoint_dir: checkpoint  # Name of directory for checkpoints
+embedding_folder: embeddings
+
+# DATA HANDLEMENT
+seed: 1337
+holdout_ratio: 0.001
+batch_size: 4
+effective_batch_size: 256
+save_numpy: True
+save_parquet: True
+num_workers: 2
+reduce_channels: False
+
+# CHECKPOINT
+continue_checkpoint: False
+
+model: Null
+
+augment: False
+normalize: False
+resize: [512, 512]
+img_size: [512, 512]
+
+train_contrastive: False
+moco: False
+
+diff_model:
+  num_classes: Null
+  crops: 4
+  patch_dim: 16
+  img_size: [512, 512]
+  channels: 6
+  use_fixed_embeds: True
+  use_precomputed_embeds: True
+  disentangler_checkpoint: "/mnt/pvc/code/sc_perturb/checkpoints/openphenom_maxlr_0.0003_minlr_5e-05_reduce_chnnls_False_temperature_0.2_moco_True_contrastive_warmup_False/last.ckpt"
+  precomputed_embeds_path: "/mnt/pvc/code/sc_perturb/embeds/mean_embeds_train.npy"
+  disentangler_feat_dim: 512
+  feature_dim: 384 # 768
+  optimizer_type: "adamw" # adamw, sgd, or lion
+  warmup_epochs: 0
+  max_lr: 1e-4
+  min_lr: 1e-4
+  weight_decay: 1e-4
+  betas: [0.9, 0.95]
+  eps: 1e-8
+  num_epochs: 200
+  clip_grad_norm: 1.0 # no clipping
+  reduce_channels: False
+  model_id: "CompVis/stable-diffusion-v1-4"
+  pretrained_unet: False
+  use_ema: False
+  ema_decay: 0.999
+  model_name: "SiT-XL/2" # SiT-B/2
+  cfg_prob: 0.1  # clf free guidance
+  sit_encoder_depth: 8
+  fused_attn: True
+  qk_norm: False
+  proj_coeff: 0.5 # default repa
+  encoder_name: "dinov2-vit-b" # "dinov2-vit-b" openphenom
+  interpolant_path_type: "linear" # cosine
+  # sampling params
+  cfg_scale: 1.8
+  heun: False
+  sample_mode: "sde" # ode
+  num_timesteps: 250
+  guidance_low: 0.0
+  guidance_high: 0.7
+
+  
