@@ -644,7 +644,7 @@ def main(args):
     from omegaconf import OmegaConf
 
     # load yaml
-    config = OmegaConf.load("diffusion_sit_full.yaml")
+    config = OmegaConf.load("./cfgs/diffusion_sit_full.yaml")
     datamodule = CellDataModule(config)
 
     local_batch_size = int(args.batch_size // accelerator.num_processes)
