@@ -4,21 +4,25 @@ import json
 import logging
 import math
 import os
+import random
+import sys
 from collections import OrderedDict
 from copy import deepcopy
 from pathlib import Path
 
+import hydra
 import numpy as np
 import torch
+import torch.nn.functional as F
 import wandb
 from accelerate import Accelerator
-from accelerate.logging import get_logger
 from accelerate.utils import ProjectConfiguration, set_seed
 from dataset import CellDataModule, to_rgb
 from diffusers.models import AutoencoderKL
 from loss import SILoss
 from metrics_utils import calculate_metrics_from_scratch
 from models.sit import SiT_models
+from omegaconf import DictConfig, OmegaConf
 from samplers import euler_maruyama_sampler, euler_sampler
 from timm.data import IMAGENET_DEFAULT_MEAN, IMAGENET_DEFAULT_STD
 from torchvision.transforms import Normalize
@@ -26,7 +30,7 @@ from torchvision.utils import make_grid
 from tqdm.auto import tqdm
 from utils import load_encoders
 
-logger = get_logger(__name__)
+logger = logging.getLogger(__name__)
 CLIP_DEFAULT_MEAN = (0.481455, 0.457827, 0.408211)
 CLIP_DEFAULT_STD = (0.26863, 0.261303, 0.275777)
 
@@ -538,7 +542,9 @@ def calculate_metrics(
     }
 
 
-def main(args):
+@hydra.main(config_path="./cfgs", config_name="diffusion_sit_full", version_base=None)
+def main(cfg: DictConfig) -> None:
+    args = cfg
     # set accelerator
     logging_dir = Path(args.output_dir, args.logging_dir)
     accelerator_project_config = ProjectConfiguration(
@@ -561,7 +567,7 @@ def main(args):
         )  # Make results folder (holds all experiment subfolders)
         save_dir = os.path.join(args.output_dir, args.exp_name)
         os.makedirs(save_dir, exist_ok=True)
-        args_dict = vars(args)
+        args_dict = OmegaConf.to_container(args, resolve=True)
         # Save to a JSON file
         json_dir = os.path.join(save_dir, "args.json")
         with open(json_dir, "w") as f:
@@ -641,8 +647,6 @@ def main(args):
     )
 
     # Setup data:
-    from omegaconf import OmegaConf
-
     # load yaml
     config = OmegaConf.load("./cfgs/diffusion_sit_full.yaml")
     datamodule = CellDataModule(config)
@@ -689,9 +693,9 @@ def main(args):
     )
 
     if accelerator.is_main_process:
-        tracker_config = vars(copy.deepcopy(args))
+        tracker_config = OmegaConf.to_container(args, resolve=True)
         accelerator.init_trackers(
-            project_name="REPA",
+            project_name=args.task_name,
             config=tracker_config,
             init_kwargs={"wandb": {"name": f"{args.exp_name}"}},
         )
@@ -754,7 +758,7 @@ def main(args):
     fixed_class_ids = torch.tensor([selected_perturbation], device=device)
     fixed_cell_type_ids = torch.tensor([fixed_cell_type], device=device)
 
-    for epoch in range(args.epochs):
+    while True:
         model.train()
         for raw_image, y, ct in train_dataloader:
             B, C, H, W = raw_image.shape
@@ -1121,106 +1125,5 @@ def main(args):
     accelerator.end_training()
 
 
-def parse_args(input_args=None):
-    parser = argparse.ArgumentParser(description="Training")
-    parser.add_argument("--output-dir", type=str, default="exps")
-    parser.add_argument("--exp-name", type=str, required=True)
-    parser.add_argument("--logging-dir", type=str, default="logs")
-    parser.add_argument("--report-to", type=str, default="wandb")
-    parser.add_argument("--sampling-steps", type=int, default=5000)
-    parser.add_argument("--resume-step", type=int, default=0)
-    parser.add_argument("--model", type=str)
-    parser.add_argument("--num-classes", type=int, default=1139)
-    parser.add_argument("--encoder-depth", type=int, default=8)
-    parser.add_argument(
-        "--fused-attn", action=argparse.BooleanOptionalAction, default=True
-    )
-    parser.add_argument(
-        "--qk-norm", action=argparse.BooleanOptionalAction, default=False
-    )
-    parser.add_argument("--data-dir", type=str, default="../data/imagenet256")
-    parser.add_argument("--resolution", type=int, choices=[256, 512], default=512)
-    parser.add_argument("--batch-size", type=int, default=256)
-    parser.add_argument(
-        "--use-vae-embeddings", action=argparse.BooleanOptionalAction, default=False
-    )
-    parser.add_argument("--vae-embeddings-dir", type=str, default=None)
-    parser.add_argument("--allow-tf32", action="store_true")
-    parser.add_argument(
-        "--mixed-precision", type=str, default="fp16", choices=["no", "fp16", "bf16"]
-    )
-    parser.add_argument("--epochs", type=int, default=1400)
-    parser.add_argument("--max-train-steps", type=int, default=400000)
-    parser.add_argument("--in-channels", type=int, default=4)
-    parser.add_argument("--checkpointing-steps", type=int, default=50000)
-    parser.add_argument("--gradient-accumulation-steps", type=int, default=1)
-    parser.add_argument("--learning-rate", type=float, default=0.0001)
-    parser.add_argument(
-        "--adam-beta1",
-        type=float,
-        default=0.9,
-        help="The beta1 parameter for the Adam optimizer.",
-    )
-    parser.add_argument(
-        "--adam-beta2",
-        type=float,
-        default=0.999,
-        help="The beta2 parameter for the Adam optimizer.",
-    )
-    parser.add_argument(
-        "--adam-weight-decay", type=float, default=0, help="Weight decay to use."
-    )
-    parser.add_argument(
-        "--adam-epsilon",
-        type=float,
-        default=1e-08,
-        help="Epsilon value for the Adam optimizer",
-    )
-    parser.add_argument(
-        "--max-grad-norm", default=1, type=float, help="Max gradient norm."
-    )
-    parser.add_argument("--seed", type=int, default=0)
-    parser.add_argument("--num-workers", type=int, default=4)
-    parser.add_argument(
-        "--path-type", type=str, default="linear", choices=["linear", "cosine"]
-    )
-    parser.add_argument("--prediction", type=str, default="v", choices=["v"])
-    parser.add_argument("--cfg-prob", type=float, default=0.1)
-    parser.add_argument("--enc-type", type=str, default="dinov2-vit-b")
-    parser.add_argument("--proj-coeff", type=float, default=0.5)
-    parser.add_argument(
-        "--weighting",
-        default="uniform",
-        type=str,
-        help="Weighting scheme for loss calculation.",
-    )
-    parser.add_argument(
-        "--legacy", action=argparse.BooleanOptionalAction, default=False
-    )
-    parser.add_argument(
-        "--all-perturbations", action="store_true", help="Evaluate on all perturbations"
-    )
-    parser.add_argument(
-        "--perturbations",
-        type=str,
-        nargs="+",
-        default=[],
-        help="List of perturbation IDs to evaluate",
-    )
-    parser.add_argument(
-        "--random-pert-subset",
-        action="store_true",
-        help="Choose 50 random perturbations from the full set",
-    )
-
-    if input_args is not None:
-        args = parser.parse_args(input_args)
-    else:
-        args = parser.parse_args()
-
-    return args
-
-
 if __name__ == "__main__":
-    args = parse_args()
-    main(args)
+    main()
