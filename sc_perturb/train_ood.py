@@ -647,11 +647,8 @@ def main(cfg: DictConfig) -> None:
     )
 
     # Setup data:
-    # load yaml
-    config = OmegaConf.load("./cfgs/diffusion_sit_full.yaml")
-    datamodule = CellDataModule(config)
+    datamodule = CellDataModule(cfg)
 
-    local_batch_size = int(args.batch_size // accelerator.num_processes)
     train_dataloader = datamodule.get_train_loader()
     if accelerator.is_main_process:
         logger.info(

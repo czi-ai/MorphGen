@@ -14,6 +14,7 @@ import hydra
 import numpy as np
 import torch
 import torch.nn.functional as F
+import torchvision.utils as vutils  # part of torchvision
 import wandb
 from accelerate import Accelerator
 from accelerate.utils import ProjectConfiguration, set_seed
@@ -86,6 +87,27 @@ def array2grid(x):
         .numpy()
     )
     return x
+
+
+def grid_image(batch, *, nrow=8, caption=None, normalize=True):
+    """
+    Turn a (B,C,H,W) tensor into one tiled image and wrap it in wandb.Image.
+
+    Args
+    ----
+    batch      : torch.Tensor  (B,C,H,W)  — your images
+    nrow       : int           number of imgs per row in the grid
+    caption    : str | None    caption shown under the image
+    normalize  : bool          scale float tensors to [0,1] automatically
+    """
+    # (C,H,W) after make_grid
+    grid = vutils.make_grid(
+        batch,
+        nrow=nrow,
+        padding=2,  # thin border between tiles
+        normalize=normalize,  # rescales if dtype is float
+    )
+    return wandb.Image(grid, caption=caption)
 
 
 def sample_posterior(moments, latents_scale, latents_bias=None):
@@ -647,11 +669,7 @@ def main(cfg: DictConfig) -> None:
     )
 
     # Setup data:
-    # load yaml
-    config = OmegaConf.load("./cfgs/diffusion_sit_full.yaml")
-    datamodule = CellDataModule(config)
-
-    local_batch_size = int(args.batch_size // accelerator.num_processes)
+    datamodule = CellDataModule(cfg)
     train_dataloader = datamodule.get_train_loader()
     if accelerator.is_main_process:
         logger.info(
@@ -1092,12 +1110,12 @@ def main(cfg: DictConfig) -> None:
                     )
                     accelerator.log(
                         {
-                            "gt_samples": wandb.Image(rgb_gt_samples),
-                            "samples_fixed_noise": wandb.Image(
-                                rgb_samples_fixed, caption=fixed_noise_caption
+                            "gt_samples": grid_image(rgb_gt_samples, nrow=8),
+                            "samples_fixed_noise": grid_image(
+                                rgb_samples_fixed, nrow=8, caption=fixed_noise_caption
                             ),
-                            "samples_changing_noise_multi_cell": wandb.Image(
-                                rgb_samples_changing, caption=multi_cell_caption
+                            "samples_changing_noise_multi_cell": grid_image(
+                                rgb_samples_changing, nrow=8, caption=multi_cell_caption
                             ),
                         },
                         step=global_step,
