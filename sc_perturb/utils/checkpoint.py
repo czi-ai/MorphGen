@@ -9,7 +9,7 @@ def save_checkpoint(
     optimizer,
     args,
     global_step,
-    checkpoint_dir,
+    save_path,
     accelerator,
     min_recorded_avg_fid=None,
 ):
@@ -26,7 +26,14 @@ def save_checkpoint(
     }
     if min_recorded_avg_fid is not None:
         checkpoint["avg_fid"] = min_recorded_avg_fid
-    checkpoint_path = f"{checkpoint_dir}/{global_step:07d}.pt"
+
+    # If the save_path does not end with '.pt', assume it's a directory
+    # and construct the filename from the global step.
+    if not save_path.endswith(".pt"):
+        checkpoint_path = os.path.join(save_path, f"{global_step:07d}.pt")
+    else:
+        checkpoint_path = save_path
+
     torch.save(checkpoint, checkpoint_path)
     return checkpoint_path
 

@@ -281,7 +281,7 @@ def train_loop(
                                         optimizer,
                                         args,
                                         global_step,
-                                        checkpoint_dir,
+                                        new_best_fid_checkpoint_path,
                                         accelerator,
                                         min_recorded_avg_fid,
                                     )
