@@ -20,18 +20,18 @@ import seaborn as sns
 import torch
 import torch_fidelity
 import torchvision.transforms.functional as TF
-from dataset import CellDataModule, to_rgb
 from diffusers.models import AutoencoderKL
-from metrics_utils import calculate_metrics_from_scratch
-from models.sit import SiT_models
 from omegaconf import OmegaConf
-from openphenom import OpenPhenomEncoder
 from pytorch_lightning import seed_everything
+from sc_perturb.dataset import CellDataModule, to_rgb
+from sc_perturb.metrics_utils import calculate_metrics_from_scratch
+from sc_perturb.models.sit import SiT_models
+from sc_perturb.openphenom import OpenPhenomEncoder
+from sc_perturb.utils.generation_utils import generate_perturbation_matched_samples
+from sc_perturb.utils.utils import load_encoders
 from sklearn.decomposition import PCA
 from sklearn.preprocessing import StandardScaler
 from tqdm import tqdm
-from train import generate_perturbation_matched_samples
-from utils import load_encoders
 
 # write a dummy custom dataset
 
@@ -369,7 +369,7 @@ if __name__ == "__main__":
     seed_everything(seed)
     device = torch.device("cuda:0" if torch.cuda.is_available() else "cpu")
     # load yaml file
-    filename = "diffusion_sit_full.yaml"
+    filename = "/mnt/pvc/MorphGen/sc_perturb/cfgs/diffusion_sit_full.yaml"
     generated_path = "/mnt/pvc/REPA/fulltrain_model_74_all_perts_NEW/numpy_data"
     # Example numpy path: generated_path/p<pid>/p<pid>_c<c_id>_sample<sample_id>.npy
     # load yaml

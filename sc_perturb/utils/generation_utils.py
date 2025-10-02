@@ -1,5 +1,5 @@
 import torch
-from samplers import euler_maruyama_sampler
+from sc_perturb.samplers import euler_maruyama_sampler
 
 
 def process_latents_through_vae(
@@ -126,6 +126,7 @@ def generate_perturbation_matched_samples(
     cfg_scale=4.0,
     guidance_low=0.0,
     guidance_high=1.0,
+    batch_size= 8,
 ):
     """
     Generate samples for a specific perturbation ID that match the cell type distribution in metadata.
@@ -147,50 +148,62 @@ def generate_perturbation_matched_samples(
     # Generate samples for each cell type according to counts
     all_samples = []
     all_meta = []
+    for cell_type, total_needed in cell_type_counts.items():
+        remaining = total_needed
+        while remaining > 0:
+            cur_bs = min(batch_size, remaining)   # this chunk size
 
-    for cell_type, count in cell_type_counts.items():
-        # Create noise for this batch
-        noise = torch.randn(
-            count, 24, latent_size, latent_size, device=device, dtype=torch.float32
-        )
+            # --- 2a. Random noise --------------------------------------
+            noise = torch.randn(
+                cur_bs, 24, latent_size, latent_size,
+                device=device, dtype=torch.float32
+            )
 
-        # Set up conditioning
-        class_ids = torch.tensor([perturbation_id] * count, device=device)
-        cell_type_ids = torch.tensor([cell_type] * count, device=device)
+            # --- 2b. Conditioning tensors -----------------------------
+            class_ids     = torch.full((cur_bs,), perturbation_id, dtype=torch.long, device=device)
+            cell_type_ids = torch.full((cur_bs,), cell_type,       dtype=torch.long, device=device)
 
-        # Generate samples using Euler-Maruyama sampler
-        latents = euler_maruyama_sampler(
-            model,
-            noise,
-            class_ids,
-            cts=cell_type_ids,
-            num_steps=num_steps,
-            cfg_scale=0.0,
-            guidance_low=guidance_low,
-            guidance_high=guidance_high,
-            path_type=path_type,
-        )
-        # Process through VAE
-        samples = process_latents_through_vae(
-            latents, vae, latent_size, resolution, latents_bias, latents_scale, C=6
-        )
-        all_samples.append(samples)
+            # --- 2c. Diffusion step -----------------------------------
+            latents = euler_maruyama_sampler(
+                model,
+                noise,
+                class_ids,
+                cts=cell_type_ids,
+                num_steps=num_steps,
+                cfg_scale=cfg_scale,
+                guidance_low=guidance_low,
+                guidance_high=guidance_high,
+                path_type=path_type,
+            )
 
-        # Create metadata for generated samples
-        for i in range(count):
-            meta = {
-                "perturbation_id": perturbation_id,
-                "cell_type_id": cell_type,
-                "is_generated": True,
-            }
-            all_meta.append(meta)
+            # --- 2d. Decode through VAE -------------------------------
+            imgs = process_latents_through_vae(
+                latents,
+                vae,
+                latent_size,
+                resolution,
+                latents_bias,
+                latents_scale,
+                C=6,       # 6‑channel Cell‑Painting stack
+            )
+            all_samples.append(imgs.cpu())         # keep host memory free
 
-    # Concatenate all samples
-    if all_samples:
-        combined_samples = torch.cat(all_samples, dim=0)
-        return combined_samples, all_meta
-    else:
+            # --- 2e. Build matching metadata --------------------------
+            all_meta.extend(
+                {
+                    "perturbation_id": perturbation_id,
+                    "cell_type_id":    cell_type,
+                    "is_generated":    True,
+                }
+                for _ in range(cur_bs)
+            )
+
+            remaining -= cur_bs
+
+    if not all_samples:
         return None, None
+
+    return torch.cat(all_samples, dim=0), all_meta
 
 
 def metadata_match(perturbation_metadata, generation_metadata):

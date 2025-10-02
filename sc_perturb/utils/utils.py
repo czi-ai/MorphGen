@@ -5,8 +5,8 @@ import warnings
 import timm
 import torch
 import torchvision.models as torchvision_models
-from models import mocov3_vit
-from openphenom import OpenPhenomEncoder
+from sc_perturb.models import mocov3_vit
+from sc_perturb.openphenom import OpenPhenomEncoder
 from torchvision.datasets.utils import download_url
 
 # code from SiT repository

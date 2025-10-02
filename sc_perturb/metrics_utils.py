@@ -7,7 +7,7 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 import torchvision.transforms as transforms
-from dataset import to_rgb
+from sc_perturb.dataset import to_rgb
 from scipy import linalg
 
 # Import torch dataset-related modules
@@ -100,7 +100,8 @@ class OpenPhenomFeatureExtractor:
             )
 
         # Check if images are in correct range
-        if images.max() > 1.0 or images.min() < 0.0:
+        eps = 1e-3
+        if images.max() > 1.0 + eps or images.min() < 0.0 - eps:
             raise ValueError(
                 f"Images should be in range [0, 1], got {images.min():.4f}-{images.max():.4f}"
             )

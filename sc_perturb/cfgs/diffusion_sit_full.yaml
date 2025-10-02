@@ -8,8 +8,13 @@ wandb:
 
 
 # DATA READ
+dataset: "rxrx1" # "bbbc021" or "rxrx1"
 data_dir: /mnt/pvc/AutoSync/data/rxrx1
-holdout_ratio: 0.001
+# data_dir: "/mnt/pvc/AutoSync/data/BBBC021"
+mode: "moa14" # "moa14" or "all"
+crop_size: 512
+shuffle: True
+holdout_ratio: 0.005
 batch_size: 4
 save_numpy: True
 save_parquet: True

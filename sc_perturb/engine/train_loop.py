@@ -38,13 +38,19 @@ def train_loop(
     min_recorded_avg_fid,
 ):
     sample_batch_size = 1
-    selected_perturbations = [1138, 1137, 1108, 1124, 375, 25, 1107, 966]
+    # selected_perturbations = [1138, 1137, 1108, 1124, 375, 25, 1107, 966]
+    # selected_perturbations = [0, 1, 2, 3, 4, 5, 6, 7]  # Example perturbations
+    selected_perturbations = [0, 1, 2, 3, 4, 5, 0, 1]  # Example perturbations
     process_index = accelerator.process_index
     selected_perturbation = selected_perturbations[
         process_index % len(selected_perturbations)
     ]
+    # in_channels = model.in_channels
+    in_channels = getattr(model, "module", model).in_channels
+
     fixed_cell_type = 1
     gt_found = False
+
     for batch_idx, (x, y, ct) in enumerate(train_dataloader):
         for i in range(len(y)):
             if y[i] == selected_perturbation and ct[i] == fixed_cell_type:
@@ -62,11 +68,11 @@ def train_loop(
                 break
         if gt_found:
             break
-    gt_xs = gt_xs.view(sample_batch_size, 6 * 4, 64, 64)
+    latent_size = args.resolution // 8
+    gt_xs = gt_xs.view(sample_batch_size, in_channels, latent_size, latent_size)
     if not gt_found:
         gt_raw_images, gt_xs, _ = next(iter(train_dataloader))
     assert gt_raw_images.shape[-1] == args.resolution
-    latent_size = args.resolution // 8
     fixed_noise = torch.randn(
         (1, args.in_channels, latent_size, latent_size), device=device
     )
@@ -110,7 +116,7 @@ def train_loop(
                     latents_scale=latents_scale,
                     latents_bias=latents_bias,
                 )
-                x = x.view(B, 6 * 4, 64, 64)
+                x = x.view(B, in_channels, latent_size, latent_size)
                 zs = []
                 with accelerator.autocast():
                     for encoder, encoder_type, arch in zip(

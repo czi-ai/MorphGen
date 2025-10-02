@@ -1,0 +1,112 @@
+# TASK NAME
+task_name: MorphGen
+wandb:
+  project: "MorphGen"
+  run_name: "MorphGen"
+  save_dir: "./wandb_logs"
+  mode: "online"
+
+
+# DATA READ
+dataset: "rohban" # "bbbc021", "rxrx1" or "rohban"
+# data_dir: /mnt/pvc/AutoSync/data/rxrx1
+data_dir: "/mnt/pvc/AutoSync/data/cpg0017/broad/workspace"
+mode: "morphdiff_exp_12" # or morphdiff_exp_12
+crop_size: 512
+shuffle: True
+holdout_ratio: 0.005
+batch_size: 4
+save_numpy: True
+save_parquet: True
+num_workers: 4
+reduce_channels: False
+augment: False
+normalize: False
+resize: 512
+img_size: [512, 512]
+
+# Acceleratetor configuration
+output_dir: ./exps
+logging_dir: ./logs
+report_to: wandb
+gradient_accumulation_steps: 1
+mixed_precision: "fp16"
+
+
+# WANDB CONFIGURATION
+exp_name: ophenom-sitxl-enc8-in512
+
+# REPRODUCIBILITY
+seed: 1337
+
+# MODEL
+model: "SiT-XL/2"
+num_classes: 1139
+encoder_depth: 8
+fused_attn: True
+qk_norm: False
+resolution: 512
+in_channels: 24
+allow_tf32: True
+prediction: "v"
+weighting: "uniform"
+legacy: False
+path_type: "linear" # cosine
+cfg_prob: 0.1
+
+# ALIGNMENT
+enc_type: "openphenom-vit-b"
+proj_coeff: 0.5
+
+# DATA GEN
+sampling_steps: 5000
+
+
+# TRAINING
+resume_step: 0
+max_train_steps: 400000
+checkpointing_steps: 25000
+effective_batch_size: 256
+
+
+# OPTIMIZER
+learning_rate: 0.0001
+adam_beta1: 0.9
+adam_beta2: 0.999
+adam_weight_decay: 0.0
+adam_epsilon: 1e-08
+max_grad_norm: 1.0
+
+
+
+# CHECKPOINT
+continue_checkpoint: False
+
+
+train_contrastive: False
+moco: False
+
+diff_model:
+  num_classes: Null
+  crops: 4
+  patch_dim: 16
+  img_size: [512, 512]
+  channels: 6
+  feature_dim: 384 # 768
+  reduce_channels: False
+  model_name: "SiT-XL/2" # SiT-B/2
+  cfg_prob: 0.1  # clf free guidance
+  sit_encoder_depth: 8
+  fused_attn: True
+  qk_norm: False
+  encoder_name: "openphenom" # "dinov2-vit-b" openphenom
+  interpolant_path_type: "linear" # cosine
+  # sampling params
+  cfg_scale: 1.8
+  heun: False
+  sample_mode: "sde" # ode
+  num_timesteps: 250
+  guidance_low: 0.0
+  guidance_high: 0.7
+
+  

@@ -17,7 +17,10 @@ from utils.model_setup import setup_model_and_optimizer
 logger = logging.getLogger(__name__)
 
 
-@hydra.main(config_path="./cfgs", config_name="diffusion_sit_full", version_base=None)
+@hydra.main(
+    config_path="./cfgs", config_name="diffusion_sit_rohban", version_base=None
+    # config_path="./cfgs", config_name="diffusion_sit_full", version_base=None
+)
 def main(cfg: DictConfig) -> None:
     args = cfg
     logging_dir = Path(args.output_dir, args.logging_dir)

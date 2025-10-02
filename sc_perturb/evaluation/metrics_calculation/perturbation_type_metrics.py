@@ -18,15 +18,15 @@ import pandas as pd
 import torch
 import torch_fidelity
 import torchvision.transforms.functional as TF
-from dataset import CellDataModule, to_rgb
 from diffusers.models import AutoencoderKL
-from metrics_utils import calculate_metrics_from_scratch
-from models.sit import SiT_models
 from omegaconf import OmegaConf
 from pytorch_lightning import seed_everything
+from sc_perturb.dataset import CellDataModule, to_rgb
+from sc_perturb.metrics_utils import calculate_metrics_from_scratch
+from sc_perturb.models.sit import SiT_models
+from sc_perturb.utils.generation_utils import generate_perturbation_matched_samples
+from sc_perturb.utils.utils import load_encoders
 from tqdm import tqdm
-from train import generate_perturbation_matched_samples
-from utils import load_encoders
 
 # write a dummy custom dataset
 
@@ -159,13 +159,13 @@ def augment_image(image, augmentation_type=None):
 
 
 if __name__ == "__main__":
-    seed = 1337
+    seed = 7
     MANUAL_GENERATION = True
     cell_type_id = 1
     seed_everything(seed)
-    device = torch.device("cuda:2" if torch.cuda.is_available() else "cpu")
+    device = torch.device("cuda:5" if torch.cuda.is_available() else "cpu")
     # load yaml file
-    filename = "diffusion_sit_full.yaml"
+    filename = "/mnt/pvc/MorphGen/sc_perturb/cfgs/diffusion_sit_full.yaml"
     generated_path = "/mnt/pvc/REPA/fulltrain_model_74_all_perts_NEW/numpy_data"
     # Example numpy path: generated_path/p<pid>/p<pid>_c<c_id>_sample<sample_id>.npy
     # load yaml
@@ -238,6 +238,13 @@ if __name__ == "__main__":
             real_filtered_dataset[i][0] for i in range(len(real_filtered_dataset))
         ]
         print(f"Found {len(real_images)} real images for perturbation ID {pert_id}")
+
+        # randomly pick half of it
+        real_images = random.sample(real_images, len(real_images) // 2)
+        NUM_SAMPLES = len(real_images)
+        print(
+            f"Using {len(real_images)} randomly selected real images for perturbation ID {pert_id}"
+        )
 
         # If we have fewer than NUM_SAMPLES real images, apply augmentations to reach NUM_SAMPLES
         if len(real_images) < NUM_SAMPLES:
@@ -319,6 +326,8 @@ if __name__ == "__main__":
                             latents_scale,
                             path_type,
                             device,
+                            num_steps=100,
+                            cfg_scale=0.0,
                         )
                     )
                     generated_images_tensor.append(generated_images_tensor_batch)
@@ -347,10 +356,14 @@ if __name__ == "__main__":
             input2=generated_images_dataset,
             cuda=True,
             fid=True,
-            kid=True,
-            kid_subset_size=100,
-            kid_subsets=100,
+            kid=False,
+            # kid=True,
+            # kid_subset_size=100,
+            # kid_subsets=100,
         )
+        metrics["kernel_inception_distance_mean"] = 0.0
+        metrics["kernel_inception_distance_std"] = 0.0
+
         fid = metrics["frechet_inception_distance"]
         kid_mean = metrics["kernel_inception_distance_mean"]
         kid_std = metrics["kernel_inception_distance_std"]

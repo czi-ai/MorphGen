@@ -36,6 +36,7 @@ class OpenPhenomEncoder(nn.Module):
             self.cropped_img_dim // self.patch_dim
         )  # (256 / 16) * (256 / 16) = 256
         self.instance_norm = nn.InstanceNorm2d(self.channels, affine=False, eps=1e-6)
+        # self.instance_norm = nn.Identity()
         self.embed_dim = feature_dim * channels
 
     def iter_border_patches(self, width: int, height: int, patch_size: int):

@@ -17,10 +17,10 @@ import numpy as np
 import pandas as pd
 import torch
 import torch_fidelity
-from dataset import CellDataModule, to_rgb
-from metrics_utils import calculate_metrics_from_scratch
 from omegaconf import OmegaConf
 from pytorch_lightning import seed_everything
+from sc_perturb.dataset import CellDataModule, to_rgb
+from sc_perturb.metrics_utils import calculate_metrics_from_scratch
 from tqdm import tqdm
 
 # write a dummy custom dataset
@@ -101,9 +101,10 @@ def load_numpy_files(file_paths, max_samples):
 
 
 if __name__ == "__main__":
-    seed_everything(1337)
+    seed = 1337
+    seed_everything(seed)
     # load yaml file
-    filename = "diffusion_sit_full.yaml"
+    filename = "/mnt/pvc/MorphGen/sc_perturb/cfgs/diffusion_sit_full.yaml"
     generated_path = "/mnt/pvc/REPA/fulltrain_model_74_all_perts_NEW/numpy_data"
     # Example numpy path: generated_path/p<pid>/p<pid>_c<c_id>_sample<sample_id>.npy
     # load yaml
@@ -138,6 +139,7 @@ if __name__ == "__main__":
         if len(real_filtered_dataset) > NUM_SAMPLES:
             indices = random.sample(range(len(real_filtered_dataset)), NUM_SAMPLES)
             real_images = [real_filtered_dataset[i][0] for i in indices]
+            # sample randomly half of the reals
             print(
                 f"Sampled {NUM_SAMPLES} real images from {len(real_filtered_dataset)} total"
             )
@@ -226,7 +228,7 @@ if __name__ == "__main__":
 
     # Create a DataFrame and save results to CSV
     results_df = pd.DataFrame(results)
-    output_file = "cell_type_metrics_results.csv"
+    output_file = f"cell_type_metrics_results_seed_{seed}.csv"
     results_df.to_csv(output_file, index=False)
     print(f"\nResults saved to {output_file}")
 
