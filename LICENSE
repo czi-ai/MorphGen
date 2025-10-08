@@ -1,21 +1,70 @@
-MIT License
+Non-Commercial End User License Agreement
 
-Copyright (c) 2024 czi-ai
+Copyright (c) Chan Zuckerberg Initiative and Institute of Science and Technology Austria
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+The above copyright notice shall be included in all copies or substantial portions of the Licensed Materials.
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
+1. INTRODUCTION.
 
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
+This Non-Commercial End User License Agreement is a binding agreement between You 
+(as defined below) and Chan Zuckerberg Initiative and Institute of Science and Technology Austria ("We," "Us," or "Our"). This Agreement grants You a license to Use (as defined below) certain Licensed Materials (as defined below) subject to Your acceptance of all terms contained in this Agreement. While this Agreement is not a Creative Commons license, it incorporates certain core principles thereof, including attribution, non-commercial, and ShareAlike (similar to CC BY-NC-SA).
+
+Please read the terms of this Agreement carefully before Using any of the Licensed Materials. By Using any of the Licensed Materials, You agree that You have read and understand the terms of this Agreement, and further agree to accept and agree to comply with the terms of this Agreement. 
+
+We used the OpenPhenom AI model, available from Recursion Pharmaceuticals, with software 
+documentation at www.rxrx.ai, and from NVIDIA Corporation at https://developer.nvidia.com/docs/bionemo-service/phenom- beta.html, pursuant to RecursionPharmaceuticals' licensing terms at https://huggingface.co/recursionpharma/OpenPhenom/blob/main/LICENSE and created this Derivative Technology. Under this license, Recursion Pharmaceuticals disclaims all representations and warranties with respect to such AI model.
+
+2. DEFINITIONS.
+
+"Derivative Technology" means any product or technology generated, conceived, developed, or reduced to practice through Your Use of, or derived from or based on, any Licensed Material.
+
+ "Intellectual Property Rights" means all intellectual property and proprietary rights of any kind, however denominated, throughout the world, including all rights in patents, patent applications, copyrights, trademarks, trade secrets, designs, inventions, works of authorship, software (including source code and object code), documentation, know-how, methods, processes, algorithms, data and databases, and all updates, upgrades, new versions, and enhancements of any and all of the foregoing, and all registrations and applications for any and all of the foregoing.
+
+"Licensed Materials" means the Software to which We apply this Agreement. For clarity, references to the "Licensed Materials" in this Agreement include any portion thereof.
+
+"Permitted Purpose" means non-commercial research, academic, and educational purposes only. For the purposes of this definition, "non-commercial research" means research not primarily intended for or directed towards commercial advantage or monetary compensation.
+
+"Use" (and its correlatives) means use, download and access of the Licensed Materials.
+
+"You" (and its correlatives) means the individual(s) or entity(ies) that Use the Licensed Materials under this Agreement. If you are Using the Licensed Materials in your individual capacity, all references to "You" reference you as an individual person. If you are Using the Licensed Materials on behalf of a company or other entity, all references to "You" reference both you as an individual person and that company or entity.
+
+3. LICENSE GRANT.
+
+Subject to Your compliance with the terms of this Agreement, We grant to You a personal, limited, non-exclusive, non-transferable, non-sublicensable, royalty-free, irrevocable (except as set forth below) license to Use the Licensed Materials solely for the Permitted Purpose.
+
+For clarity, and without limiting the generality of the foregoing, You may not, in any and all fields (unless otherwise indicated):
+
+ (a) sell, lease, rent, lend, license, sublicense, assign, distribute, share, publish, transfer, or otherwise make available the Licensed Materials or Derivative Technology to any individual or entity for monetary compensation;
+
+(b) Use the Licensed Materials or Derivative Technology, in each case, to initiate or conduct, either for Yourself, Your affiliates, or a third party, (i) a program directed to the research, development, manufacture, commercialization, or exploitation of any product (including any pharmaceutical, biologic, or diagnostic product in any and all fields including, but not limited to, neuroscience, oncology, cardiometabolic, immunology and inflammation, rare disease, or infectious disease; or (ii) a service that is, or if successful ultimately would be, intended for commercial sale, distribution, or offering, including validating a biological target in connection with the foregoing activities (collectively, a "Commercial Program");
+
+(c) Use the Licensed Materials or Derivative Technology, in each case, to conduct any research or development to validate any target in the field of neuroscience;
+
+(d) Use the Licensed Materials or Derivative Technology, in each case, to directly or indirectly research, develop, commercialize, or exploit any software, model, algorithm, platform, or artificial intelligence (collectively, "AI Models") that is, or if successful ultimately would be, intended for commercial sale, distribution, or offering;
+
+(d) deploy any AI Model trained on the Licensed Materials or Derivative Technology, in each case, for the purpose of initiating or conducting, either for Yourself, Your affiliates, or a third party, any Commercial Program;
+
+(e) Use the Licensed Materials or Derivative Technology (including any AI Model trained on Licensed Materials), in each case, for the sale, offer for sale, or performance of commercial services;
+
+(f) engage in, or advise in the engaging of, any trading of securities using or based on the Licensed Materials or Derivative Technology; or
+
+(g) publish any article or other document, or deliver any presentation for monetary compensation that is based on Your Use of the Licensed Materials or Derivative Technology (for clarity, this sub-clause (g) will not prohibit You from publishing or presenting any article, document, or presentation that You author or present Yourself in any medium or format so long as You do not directly or indirectly receive any monetary compensation for such publication or presentation).
+
+4. SHARING LICENSED MATERIALS.
+
+If You share any Derivative Technology with any individual(s) or entity(ies), then the license You apply to Your Arising Intellectual Property Rights in such Derivative Technology must be essentially the equivalent of this Agreement, and for the avoidance of doubt, must not permit any Use of such Derivative Technology in a manner that is inconsistent with the Permitted Purpose, including the restrictions set forth in Section 3 above.
+
+If You share any Licensed Materials or Derivative Technology, You may not offer or impose on any recipient of the Licensed Materials or Derivative Technology any additional or different terms or conditions, or apply any technological measures to, the recipient's use of the Licensed Materials or Derivative Technology if doing so restricts such recipient from Using the Licensed Materials or Derivative Technology to the same extent as is permitted under this Agreement.
+
+5. TERM AND TERMINATION.
+
+Your rights under this Agreement terminate automatically if You fail to comply with this Agreement. Where Your right to Use the Licensed Materials has terminated as provided in the immediately preceding sentence, Your right reinstates (a) automatically as of the date the 
+violation is cured, provided it is cured within 30 days of Your discovery of the violation, or (b) upon express reinstatement by Us. However, this paragraph does not affect any right that We may have to seek remedies for Your violation of this Agreement.
+
+For the avoidance of doubt, We may also offer the Licensed Materials under separate terms or conditions, or stop distributing or making the Licensed Materials available at any time; however, doing so will not terminate this Agreement.
+
+Upon termination of this Agreement: (i) all licenses and other rights granted to You under this Agreement will terminate; (ii) You will immediately cease all use of the Licensed Materials, and will delete or otherwise destroy, at Your cost, all Licensed Materials (including, for clarity, all copies thereof), provided that You may continue practicing Your Arising Intellectual Property Rights in any Derivative Technology so long as You do not Use the Licensed Materials (including any portion thereof incorporated into the Derivative Technology); and (iii) the provisions of this Agreement which by their nature must survive termination of this Agreement will continue in force upon any termination, including, but not limited to, Your obligations relating to Intellectual Property Rights, disclaimer of warranties, limitation of liability, effects of termination, and the general provisions.
+
+6. DISCLAIMER OF WARRANTIES AND LIMITATION OF LIABILITY.
+
+THE SOFTWARE IS PROVIDED “AS IS”, WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE LICENSED MATERIALS OR THE USE OR OTHER DEALINGS IN THE LICENSED MATERIALS.
