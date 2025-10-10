@@ -1,6 +1,6 @@
 # MorphGen
 
-MorphGen is a cutting-edge generative model designed for fluorescent microscopy, enabling controllable and biologically consistent image generation across various cell types and perturbations. By leveraging a diffusion-based approach and aligning with phenotypic embeddings from OpenPhenom, MorphGen preserves detailed organelle-specific structures across multiple fluorescent channels. This capability supports fine-grained morphological analysis, advancing applications in drug discovery and gene editing.
+MorphGen is a generative model designed for fluorescent microscopy, enabling controllable and biologically consistent image generation across various cell types and perturbations. By leveraging a diffusion-based approach and aligning with phenotypic embeddings from OpenPhenom, MorphGen preserves detailed organelle-specific structures across multiple fluorescent channels. This capability supports fine-grained morphological analysis, advancing applications in drug discovery and gene editing.
 
 
 ## Getting Started
