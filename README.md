@@ -1,6 +1,7 @@
-# Perturbation Disentanglement for Cellular Data
+# MorphGen
 
-Code for disentangling perturbations towards controllable generation. A CZI AI Residency project, led by Berker Demirel in the Locatello Group at IST Austria in collaboration with scientists at CZI.
+MorphGen is a cutting-edge generative model designed for fluorescent microscopy, enabling controllable and biologically consistent image generation across various cell types and perturbations. By leveraging a diffusion-based approach and aligning with phenotypic embeddings from OpenPhenom, MorphGen preserves detailed organelle-specific structures across multiple fluorescent channels. This capability supports fine-grained morphological analysis, advancing applications in drug discovery and gene editing.
+
 
 ## Getting Started
 
@@ -66,3 +67,17 @@ This project adheres to the Contributor Covenant [code of conduct](https://githu
 ## Reporting Security Issues
 
 If you believe you have found a security issue, please responsibly disclose by contacting us at [security@chanzuckerberg.com](mailto:security@chanzuckerberg.com).
+
+## Citation
+
+If you find this work useful, please consider citing our paper:
+
+```
+@article{demirel2025morphgen,
+  title={MorphGen: Controllable and Morphologically Plausible Generative Cell-Imaging},
+  author={Demirel, Berker and Fumero, Marco and Karaletsos, Theofanis and Locatello, Francesco},
+  journal={arXiv preprint arXiv:2510.01298},
+  year={2025}
+}
+```
+
